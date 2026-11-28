@@ -687,24 +687,7 @@ export default function App() {
             startPlayback(playable, startSec || 0, episodeQueue || []);
           }}
           onSelectEpisode={function (ep, savedProg, episodeQueue) {
-            if (Array.isArray(episodeQueue)) {
-              setPlayingEpisodeQueue(episodeQueue);
-            }
-            if (savedProg) {
-              setResumePromptEntry(Object.assign({}, savedProg, {
-                url: ep.url || savedProg.url,
-                title: ep.title || savedProg.title,
-                logo: ep.logo || savedProg.logo,
-                group: ep.group || savedProg.group,
-                season: ep.season || savedProg.season,
-                episode: ep.episode || savedProg.episode,
-                episodeId: ep.episodeId || savedProg.episodeId,
-                seriesId: ep.seriesId || savedProg.seriesId,
-                _episodeQueue: episodeQueue || [],
-              }));
-            } else {
-              startPlayback(ep, 0, episodeQueue || []);
-            }
+            startPlayback(ep, savedProg ? (savedProg.currentTime || 0) : 0, episodeQueue || []);
           }}
           onBack={function () { setDetailsItem(null); }}
         />
