@@ -124,22 +124,31 @@ export default function DetailsView({
   onSelectEpisode,
   onBack,
 }) {
-  const [loading, setLoading] = useState(false);
+  const isSeries = Boolean(item && item.type === 'series');
+  const isXtreamSeries = Boolean(isSeries && item.isSeriesContainer && item.seriesId && xtreamCreds);
+  const isXtreamMovie = Boolean(item && item.type === 'movies' && item.streamId && xtreamCreds);
+  const needsM3uScan = Boolean(isSeries && !isXtreamSeries && item);
+
+  const [loading, setLoading] = useState(function () {
+    return isXtreamSeries || isXtreamMovie;
+  });
+  const [m3uReadyId, setM3uReadyId] = useState(null);
   const [error, setError] = useState('');
   const [remoteInfo, setRemoteInfo] = useState(null);
   const [episodesBySeason, setEpisodesBySeason] = useState({});
   const [activeSeason, setActiveSeason] = useState('1');
-  const [activeDetailTab, setActiveDetailTab] = useState('episodes'); // 'episodes' | 'cast'
+  const [activeDetailTab, setActiveDetailTab] = useState(isSeries ? 'episodes' : 'cast'); // 'episodes' | 'cast'
   const [posterErr, setPosterErr] = useState(false);
   const [backdropErr, setBackdropErr] = useState(false);
 
-  const isSeries = Boolean(item && item.type === 'series');
-  const isXtreamSeries = Boolean(isSeries && item.isSeriesContainer && item.seriesId && xtreamCreds);
-  const isXtreamMovie = Boolean(item && item.type === 'movies' && item.streamId && xtreamCreds);
+  const m3uPreparing = Boolean(needsM3uScan && m3uReadyId !== (item && item.id));
+  const isLoadingDetails = loading || m3uPreparing;
 
   // Fetch rich metadata (Plot, Cast, Director, Genre, Release Date, Duration, Seasons/Episodes)
   useEffect(function () {
     let active = true;
+    let rafId = null;
+    let timerId = null;
     setError('');
     setRemoteInfo(null);
     setEpisodesBySeason({});
@@ -147,7 +156,10 @@ export default function DetailsView({
     setBackdropErr(false);
     setActiveDetailTab(isSeries ? 'episodes' : 'cast');
 
-    if (!item) return undefined;
+    if (!item) {
+      setLoading(false);
+      return undefined;
+    }
 
     if (isXtreamSeries) {
       setLoading(true);
@@ -178,14 +190,27 @@ export default function DetailsView({
         .finally(function () {
           if (active) setLoading(false);
         });
+    } else if (needsM3uScan) {
+      setLoading(false);
+      rafId = window.requestAnimationFrame(function () {
+        timerId = setTimeout(function () {
+          if (active) setM3uReadyId(item.id);
+        }, 20);
+      });
+    } else {
+      setLoading(false);
     }
 
-    return function () { active = false; };
-  }, [item, isSeries, isXtreamSeries, isXtreamMovie, xtreamCreds]);
+    return function () {
+      active = false;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [item, isSeries, isXtreamSeries, isXtreamMovie, needsM3uScan, xtreamCreds]);
 
   // For M3U series (non-Xtream containers), automatically group sibling episodes into seasons
   const m3uSeasons = useMemo(function () {
-    if (!isSeries || isXtreamSeries || !item) return {};
+    if (!isSeries || isXtreamSeries || !item || m3uPreparing) return {};
     const base = extractM3uSeriesBase(item.title);
     const map = {};
     if (base && Array.isArray(allSeriesItems) && allSeriesItems.length > 0) {
@@ -210,7 +235,7 @@ export default function DetailsView({
       map[String(se.season)] = [Object.assign({}, item, { season: se.season, episode: se.episode })];
     }
     return map;
-  }, [isSeries, isXtreamSeries, item, allSeriesItems]);
+  }, [isSeries, isXtreamSeries, item, allSeriesItems, m3uPreparing]);
 
   const effectiveEpisodesBySeason = isXtreamSeries ? episodesBySeason : m3uSeasons;
   const seasonKeys = useMemo(function () {
@@ -539,10 +564,10 @@ export default function DetailsView({
         </div>
 
         {/* Loading Spinner for Remote Metadata / Series Episodes */}
-        {loading && (
+        {isLoadingDetails && (
           <div style={{ marginTop: 18 }}>
             <LoadingSpinner
-              size={52}
+              size={56}
               label={isSeries ? 'Loading Seasons & Episodes...' : 'Loading Movie Details...'}
               sublabel="Fetching cast, synopsis, and streams from your IPTV server"
             />
@@ -556,7 +581,7 @@ export default function DetailsView({
         )}
 
         {/* Bottom Tabbed Section: Episodes (Single Column with Image Previews) | Cast */}
-        {!loading && (isSeries || totalCastCount > 0) && (
+        {!isLoadingDetails && (isSeries || totalCastCount > 0) && (
           <div className="details-seasons-section">
             <div className="details-seasons-header">
               {/* Primary Tabs: Episodes | Cast */}

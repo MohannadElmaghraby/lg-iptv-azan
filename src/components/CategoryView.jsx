@@ -82,12 +82,15 @@ const CategoryView = React.memo(function CategoryView({
   const [catSearchEditing, setCatSearchEditing] = useState(false);
   const [visibleGroupCount, setVisibleGroupCount] = useState(INITIAL_GROUPS);
   const [visibleItemCount, setVisibleItemCount] = useState(INITIAL_ITEMS);
+  const [readyCategory, setReadyCategory] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showKeyboard, setShowKeyboard] = useState(false);
   const itemBufferTimerRef = useRef(null);
   const groupBufferTimerRef = useRef(null);
+
+  const isPreparing = readyCategory !== categoryType;
 
   const catInputRef = useRef(null);
   const catListRef = useRef(null);
@@ -121,6 +124,7 @@ const CategoryView = React.memo(function CategoryView({
   }, [catSearchEditing]);
 
   // Reset sidebar selection and search when switching category (keep remembered sortMode!)
+  // Defer heavy bucketing/sorting by 1 paint frame so the loading spinner paints immediately on LG webOS 4.0
   useEffect(function () {
     setSelectedMenu('ALL');
     setSidebarOpen(true);
@@ -135,6 +139,19 @@ const CategoryView = React.memo(function CategoryView({
     if (catListRef.current) {
       catListRef.current.scrollTop = 0;
     }
+
+    let cancelled = false;
+    let timerId = null;
+    const rafId = window.requestAnimationFrame(function () {
+      timerId = setTimeout(function () {
+        if (!cancelled) setReadyCategory(categoryType);
+      }, 20);
+    });
+    return function () {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
+    };
   }, [categoryType, resetGridBuffer]);
 
   // Fast 100ms debounced instant auto-search while typing
@@ -169,9 +186,11 @@ const CategoryView = React.memo(function CategoryView({
   const recentlyAddedCount = Math.min((items || []).length, RECENT_LIST_LIMIT);
 
   // Single linear pass to pre-bucket items by IPTV category -> O(1) menu switching for 15k+ items
+  // Skipped during initial preparing frame so the loading spinner paints immediately
   const { byGroup, groupCounts } = useMemo(function () {
     const buckets = Object.create(null);
     const counts = Object.create(null);
+    if (isPreparing) return { byGroup: buckets, groupCounts: counts };
     const list = items || [];
     for (let i = 0; i < list.length; i += 1) {
       const it = list[i];
@@ -185,7 +204,7 @@ const CategoryView = React.memo(function CategoryView({
       }
     }
     return { byGroup: buckets, groupCounts: counts };
-  }, [items]);
+  }, [items, isPreparing]);
 
   // Instant Arabic/English search across left-hand IPTV categories
   const filteredGroups = useMemo(function () {
@@ -202,29 +221,37 @@ const CategoryView = React.memo(function CategoryView({
     return filteredGroups.slice(0, visibleGroupCount);
   }, [filteredGroups, visibleGroupCount]);
 
+  // Sort full catalog once per categoryType + sortMode (deferred past initial spinner frame)
+  const sortedAllItems = useMemo(function () {
+    if (isPreparing) return [];
+    return sortCatalogItems(items || [], sortMode);
+  }, [isPreparing, items, sortMode]);
+
   const baseList = useMemo(function () {
+    if (isPreparing) return [];
     if (selectedMenu === 'CONTINUE') return categoryContinue;
     if (selectedMenu === 'RECENT') return sortCatalogItems(items || [], 'recent').slice(0, RECENT_LIST_LIMIT);
     if (selectedMenu === 'FAVORITES') return categoryFavorites;
-    if (selectedMenu === 'ALL') return items || [];
+    if (selectedMenu === 'ALL') return sortedAllItems;
     return byGroup[selectedMenu] || [];
-  }, [selectedMenu, items, byGroup, categoryContinue, categoryFavorites]);
+  }, [isPreparing, selectedMenu, items, sortedAllItems, byGroup, categoryContinue, categoryFavorites]);
 
   // Lazy search index: ZERO blocking work on 15k+ items until the user actually types a search query
   const hasSearchQuery = debouncedQuery.trim().length > 0;
   const searchIndex = useMemo(function () {
-    if (!hasSearchQuery) return null;
+    if (isPreparing || !hasSearchQuery) return null;
     return prepareSearchIndex(baseList);
-  }, [baseList, hasSearchQuery]);
+  }, [isPreparing, baseList, hasSearchQuery]);
 
   const filteredItems = useMemo(function () {
+    if (isPreparing) return [];
     if (hasSearchQuery && searchIndex) {
       const searched = searchCatalog(searchIndex, debouncedQuery, { category: 'all', limit: 240 }).results;
       return sortMode === 'default' ? searched : sortCatalogItems(searched, sortMode);
     }
-    if (selectedMenu === 'CONTINUE' || selectedMenu === 'RECENT') return baseList;
+    if (selectedMenu === 'CONTINUE' || selectedMenu === 'RECENT' || selectedMenu === 'ALL') return baseList;
     return sortCatalogItems(baseList, sortMode);
-  }, [baseList, searchIndex, hasSearchQuery, debouncedQuery, sortMode, selectedMenu]);
+  }, [isPreparing, baseList, searchIndex, hasSearchQuery, debouncedQuery, sortMode, selectedMenu]);
 
   const visibleSlice = useMemo(function () {
     if (filteredItems.length <= visibleItemCount) return filteredItems;
@@ -667,12 +694,16 @@ const CategoryView = React.memo(function CategoryView({
           className="smarters-grid-scroll"
           onScroll={handleGridScroll}
         >
-          {loadingSource && (!items || items.length === 0) ? (
+          {(isPreparing || (loadingSource && (!items || items.length === 0))) ? (
             <div>
               <LoadingSpinner
                 size={62}
                 label={'Loading ' + title + '...'}
-                sublabel={loadingMessage || 'Preparing categories and posters from your IPTV playlist'}
+                sublabel={
+                  loadingSource && loadingMessage
+                    ? loadingMessage
+                    : 'Preparing ' + title.toLowerCase() + ' categories and posters...'
+                }
               />
               <div className={isPosterWall ? ('smarters-poster-grid' + (!sidebarOpen ? ' expanded' : '')) : 'cards-grid'}>
                 {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (idx) {
