@@ -1,20 +1,13 @@
 import React from 'react';
-import MediaCard from './MediaCard.jsx';
 import AppIcon from './AppIcon.jsx';
-import { isFavoriteItem } from '../utils/favorites.js';
 import { formatCountdown } from '../utils/azan.js';
 
 export default function EntryHubView({
   catalog,
-  continueWatching,
   favorites,
   nextPrayerInfo,
   kidsTimer,
   onNavigate,
-  onResumeItem,
-  onRemoveContinueItem,
-  onClearAllContinue,
-  onToggleFavorite,
 }) {
   const prayer = nextPrayerInfo && nextPrayerInfo.prayer;
   const countdown = nextPrayerInfo ? formatCountdown(nextPrayerInfo.remainingMs) : '--:--';
@@ -134,44 +127,6 @@ export default function EntryHubView({
           );
         })}
       </div>
-
-      {/* Continue Watching Row on Entry Screen */}
-      {continueWatching && continueWatching.length > 0 && (
-        <section style={{ marginTop: 26 }}>
-          <div className="section-header">
-            <div>
-              <h3 className="section-title">Continue Watching</h3>
-              <div className="section-subtitle">
-                Pick up right where you left off — press ✕ to remove any item
-              </div>
-            </div>
-            <button
-              type="button"
-              data-focusable="true"
-              className="tv-btn small danger"
-              onClick={onClearAllContinue}
-            >
-              Clear All
-            </button>
-          </div>
-
-          <div className="cards-grid">
-            {continueWatching.map(function (entry) {
-              return (
-                <MediaCard
-                  key={entry.id}
-                  item={entry}
-                  isFavorite={isFavoriteItem(favorites, entry.id)}
-                  onSelect={onResumeItem}
-                  onToggleFavorite={onToggleFavorite}
-                  onRemoveProgress={onRemoveContinueItem}
-                  showProgress
-                />
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
