@@ -744,7 +744,7 @@ export default function DetailsView({
               </div>
             )}
 
-            {/* Cast & Crew Single-Column List with Large Portrait Previews */}
+            {/* Cast & Crew Wrapping Grid with Large Portrait Cards (6 per row) */}
             {activeDetailTab === 'cast' && (
               <div>
                 {totalCastCount === 0 ? (
@@ -752,43 +752,41 @@ export default function DetailsView({
                     Cast information was not provided by your IPTV server for this title.
                   </div>
                 ) : (
-                  <div className="details-cast-list" data-vertical-list="true">
+                  <div className="details-cast-grid" data-grid-nav="true">
                     {directorNames.map(function (name) {
                       return (
-                        <button
-                          key={'dir_' + name}
-                          type="button"
-                          data-focusable="true"
-                          className="details-cast-row"
-                        >
-                          <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector />
-                          <div className="details-cast-info">
-                            <div className="details-cast-role director">Director</div>
-                            <div className="details-cast-name" dir="auto">{name}</div>
-                            <div className="details-cast-sub" dir="auto">
-                              Director • {displayTitle}
+                        <div key={'dir_' + name} className="details-cast-wrap">
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            data-grid-card="true"
+                            className="details-cast-card"
+                          >
+                            <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector />
+                            <div className="details-cast-info">
+                              <div className="details-cast-role director">Director</div>
+                              <div className="details-cast-name" dir="auto">{name}</div>
                             </div>
-                          </div>
-                        </button>
+                          </button>
+                        </div>
                       );
                     })}
                     {castNames.map(function (name) {
                       return (
-                        <button
-                          key={'cast_' + name}
-                          type="button"
-                          data-focusable="true"
-                          className="details-cast-row"
-                        >
-                          <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector={false} />
-                          <div className="details-cast-info">
-                            <div className="details-cast-role">Cast</div>
-                            <div className="details-cast-name" dir="auto">{name}</div>
-                            <div className="details-cast-sub" dir="auto">
-                              Starring in {displayTitle}
+                        <div key={'cast_' + name} className="details-cast-wrap">
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            data-grid-card="true"
+                            className="details-cast-card"
+                          >
+                            <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector={false} />
+                            <div className="details-cast-info">
+                              <div className="details-cast-role">Cast</div>
+                              <div className="details-cast-name" dir="auto">{name}</div>
                             </div>
-                          </div>
-                        </button>
+                          </button>
+                        </div>
                       );
                     })}
                   </div>

@@ -3,6 +3,7 @@ import { NAV_ITEMS } from './components/Sidebar.jsx';
 import TopBar from './components/TopBar.jsx';
 import EntryHubView from './components/EntryHubView.jsx';
 import CategoryView from './components/CategoryView.jsx';
+import LiveTvView from './components/LiveTvView.jsx';
 import SearchView from './components/SearchView.jsx';
 import FavoritesView from './components/FavoritesView.jsx';
 import KidsTimerView from './components/KidsTimerView.jsx';
@@ -409,6 +410,10 @@ export default function App() {
   const handleBackHome = useCallback(function () { setActiveTab('home'); }, []);
   const handleOpenAzan = useCallback(function () { setActiveTab('azan'); }, []);
   const handleOpenKids = useCallback(function () { setActiveTab('kids'); }, []);
+  const handleTriggerTestAzan = useCallback(function () {
+    const info = getNextPrayerInfo(new Date(), azanSettings);
+    triggerAzan(info && info.prayer);
+  }, [azanSettings, triggerAzan]);
 
   // Global LG webOS 4.0 D-pad Spatial Navigation & Back key handler
   useEffect(function () {
@@ -418,6 +423,7 @@ export default function App() {
         '[data-modal-scope="kids-lock"]',
         '[data-modal-scope="resume-modal"]',
         '[data-modal-scope="player"]',
+        '[data-modal-scope="live-fullscreen"]',
         '[data-modal-scope="kids-player"]',
         '[data-modal-scope="kids-game"]',
         '[data-modal-scope="details-page"]',
@@ -560,25 +566,44 @@ export default function App() {
 
       {isCategoryWorkspace ? (
         <div style={{ flex: 1, overflow: 'hidden' }}>
-          <CategoryView
-            categoryType={activeTab}
-            title={activeTab === 'live' ? 'Live TV' : activeTab === 'movies' ? 'Movies' : 'Series'}
-            items={catalog[activeTab] || EMPTY_CATALOG.items}
-            groups={(catalog.groups && catalog.groups[activeTab]) || EMPTY_CATALOG.groups.live}
-            favorites={favorites}
-            continueWatching={watchProgress}
-            azanSettings={azanSettings}
-            kidsTimer={kidsTimer}
-            loadingSource={loadingSource}
-            loadingMessage={loadingMessage}
-            onSelectItem={handleSelectItem}
-            onResumeItem={handleResumeCardSelect}
-            onRemoveContinueItem={handleRemoveContinueItem}
-            onToggleFavorite={handleToggleFavorite}
-            onBackHome={handleBackHome}
-            onOpenAzan={handleOpenAzan}
-            onOpenKids={handleOpenKids}
-          />
+          {activeTab === 'live' ? (
+            <LiveTvView
+              items={catalog.live || EMPTY_CATALOG.items}
+              groups={(catalog.groups && catalog.groups.live) || EMPTY_CATALOG.groups.live}
+              favorites={favorites}
+              xtreamCreds={sourceConfig && sourceConfig.xtream}
+              azanSettings={azanSettings}
+              kidsTimer={kidsTimer}
+              externalPauseReason={externalPauseReason}
+              loadingSource={loadingSource}
+              loadingMessage={loadingMessage}
+              onToggleFavorite={handleToggleFavorite}
+              onTriggerTestAzan={handleTriggerTestAzan}
+              onBackHome={handleBackHome}
+              onOpenAzan={handleOpenAzan}
+              onOpenKids={handleOpenKids}
+            />
+          ) : (
+            <CategoryView
+              categoryType={activeTab}
+              title={activeTab === 'movies' ? 'Movies' : 'Series'}
+              items={catalog[activeTab] || EMPTY_CATALOG.items}
+              groups={(catalog.groups && catalog.groups[activeTab]) || EMPTY_CATALOG.groups.live}
+              favorites={favorites}
+              continueWatching={watchProgress}
+              azanSettings={azanSettings}
+              kidsTimer={kidsTimer}
+              loadingSource={loadingSource}
+              loadingMessage={loadingMessage}
+              onSelectItem={handleSelectItem}
+              onResumeItem={handleResumeCardSelect}
+              onRemoveContinueItem={handleRemoveContinueItem}
+              onToggleFavorite={handleToggleFavorite}
+              onBackHome={handleBackHome}
+              onOpenAzan={handleOpenAzan}
+              onOpenKids={handleOpenKids}
+            />
+          )}
         </div>
       ) : (
         <main className="tv-main">
@@ -830,7 +855,7 @@ export default function App() {
       {/* Fullscreen Arabic Azan Overlay */}
       <AzanOverlay
         activePrayer={activeAzanPrayer}
-        wasVideoPaused={Boolean(playingItem || activeLesson || activeGame)}
+        wasVideoPaused={Boolean(playingItem || activeLesson || activeGame || activeTab === 'live')}
         onDismiss={dismissAzan}
       />
     </div>
