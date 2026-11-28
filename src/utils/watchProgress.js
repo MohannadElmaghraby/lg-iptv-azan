@@ -17,13 +17,57 @@ export function formatPlaybackTime(totalSeconds) {
   return m + ':' + pad(s);
 }
 
+function extractSeriesBaseTitle(title) {
+  if (!title) return '';
+  return String(title)
+    .replace(/\s*[-–:|]\s*S\d{1,2}\s*E\d{1,3}\b.*$/i, '')
+    .replace(/\bS\d{1,2}\s*E\d{1,3}\b.*$/i, '')
+    .replace(/\b(?:Season|Ep|Episode)\s*\d+.*$/i, '')
+    .replace(/[-–:|]\s*$/, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function getSeriesGroupKey(entry) {
+  if (!entry || entry.type !== 'series') return '';
+  if (entry.seriesId !== null && entry.seriesId !== undefined && String(entry.seriesId).trim() !== '') {
+    return 'sid:' + String(entry.seriesId).trim();
+  }
+  const st = (entry.seriesTitle || '').trim().toLowerCase();
+  if (st) return 'stitle:' + st;
+  const base = extractSeriesBaseTitle(entry.title);
+  return base.length >= 3 ? ('base:' + base) : '';
+}
+
+function isSameSeriesEntry(existing, targetKey) {
+  if (!targetKey || !existing || existing.type !== 'series') return false;
+  return getSeriesGroupKey(existing) === targetKey;
+}
+
+export function deduplicateSeriesProgress(list) {
+  if (!Array.isArray(list)) return [];
+  const seenSeries = Object.create(null);
+  const result = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (!item) continue;
+    const key = getSeriesGroupKey(item);
+    if (key) {
+      if (seenSeries[key]) continue;
+      seenSeries[key] = true;
+    }
+    result.push(item);
+  }
+  return result;
+}
+
 export function loadWatchProgress() {
   const list = readStorage(WATCH_PROGRESS_KEY, []);
-  return Array.isArray(list) ? list : [];
+  return Array.isArray(list) ? deduplicateSeriesProgress(list) : [];
 }
 
 export function saveWatchProgressList(list) {
-  const safeList = Array.isArray(list) ? list.slice(0, MAX_CONTINUE_ITEMS) : [];
+  const safeList = Array.isArray(list) ? deduplicateSeriesProgress(list).slice(0, MAX_CONTINUE_ITEMS) : [];
   writeStorage(WATCH_PROGRESS_KEY, safeList);
   return safeList;
 }
@@ -39,6 +83,7 @@ export function isResumableProgress(entry) {
 
 /**
  * Save or update watch progress for a Movie or Series episode.
+ * For Series, keeps only ONE entry per series (the latest played episode).
  * If playback reached >= 95% of duration, removes it from Continue Watching.
  */
 export function upsertWatchProgress(currentList, payload) {
@@ -48,10 +93,15 @@ export function upsertWatchProgress(currentList, payload) {
   const cur = Number(payload.currentTime) || 0;
   const dur = Number(payload.duration) || 0;
   const list = Array.isArray(currentList) ? currentList : [];
+  const seriesKey = getSeriesGroupKey(payload);
 
-  // Completed watching -> remove from Continue Watching
+  // Completed watching -> remove from Continue Watching (and any older episode of same series)
   if (dur > 0 && cur / dur >= COMPLETE_THRESHOLD_RATIO) {
-    const filtered = list.filter(function (item) { return item.id !== payload.id; });
+    const filtered = list.filter(function (item) {
+      if (item.id === payload.id) return false;
+      if (seriesKey && isSameSeriesEntry(item, seriesKey)) return false;
+      return true;
+    });
     return saveWatchProgressList(filtered);
   }
 
@@ -80,7 +130,12 @@ export function upsertWatchProgress(currentList, payload) {
     updatedAt: Date.now(),
   };
 
-  const withoutExisting = list.filter(function (item) { return item.id !== payload.id; });
+  // Replace existing entry by ID OR any previous episode of the same Series (1 Continue Watching card per Series)
+  const withoutExisting = list.filter(function (item) {
+    if (item.id === payload.id) return false;
+    if (seriesKey && isSameSeriesEntry(item, seriesKey)) return false;
+    return true;
+  });
   const next = [nextEntry].concat(withoutExisting);
   return saveWatchProgressList(next);
 }

@@ -140,4 +140,77 @@ describe('Continue Watching Resume & Remove Logic', () => {
     expect(matchedM3u).not.toBeNull();
     expect(matchedM3u.currentTime).toBe(300);
   });
+
+  it('keeps only ONE Continue Watching entry per series (always the latest played episode)', () => {
+    let list = [];
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_5001',
+      type: 'series',
+      seriesId: 100,
+      seriesTitle: 'Al-Hashashin',
+      season: 1,
+      episode: 1,
+      title: 'Al-Hashashin - S1E1 • The Oath',
+      currentTime: 400,
+      duration: 2800,
+    });
+    expect(list.length).toBe(1);
+
+    // Playing Episode 3 of SAME series replaces Episode 1 so only 1 card exists for Al-Hashashin
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_5003',
+      type: 'series',
+      seriesId: 100,
+      seriesTitle: 'Al-Hashashin',
+      season: 1,
+      episode: 3,
+      title: 'Al-Hashashin - S1E3 • Journey to Cairo',
+      currentTime: 920,
+      duration: 2800,
+    });
+    expect(list.length).toBe(1);
+    expect(list[0].id).toBe('xt_ep_5003');
+    expect(list[0].episode).toBe(3);
+
+    // Different series is kept alongside Al-Hashashin
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_9001',
+      type: 'series',
+      seriesId: 200,
+      seriesTitle: 'Silo',
+      season: 1,
+      episode: 2,
+      title: 'Silo - S1E2',
+      currentTime: 500,
+      duration: 3000,
+    });
+    expect(list.length).toBe(2);
+
+    // M3U series without seriesId also deduplicates to latest played episode
+    list = upsertWatchProgress(list, {
+      id: 'm3u_1',
+      type: 'series',
+      title: 'Dark S01 E01',
+      currentTime: 250,
+      duration: 3200,
+    });
+    list = upsertWatchProgress(list, {
+      id: 'm3u_2',
+      type: 'series',
+      title: 'Dark S01 E02',
+      currentTime: 610,
+      duration: 3200,
+    });
+    expect(list.length).toBe(3);
+    expect(list[0].id).toBe('m3u_2');
+
+    // Legacy localStorage with duplicate episodes of the same series deduplicates automatically on load
+    window.localStorage.setItem('asyadtv_watch_progress_v1', JSON.stringify([
+      { id: 'xt_ep_5004', type: 'series', seriesId: 100, seriesTitle: 'Al-Hashashin', season: 1, episode: 4, currentTime: 700, duration: 2800 },
+      { id: 'xt_ep_5002', type: 'series', seriesId: 100, seriesTitle: 'Al-Hashashin', season: 1, episode: 2, currentTime: 300, duration: 2800 },
+    ]));
+    const loaded = loadWatchProgress();
+    expect(loaded.length).toBe(1);
+    expect(loaded[0].id).toBe('xt_ep_5004');
+  });
 });
