@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
@@ -239,9 +240,11 @@ const LiveTvView = React.memo(function LiveTvView({
   // Now Playing & Up Next EPG
   const [epgList, setEpgList] = useState([]);
   const [epgLoading, setEpgLoading] = useState(false);
+  const [previewRect, setPreviewRect] = useState({ top: 82, left: 976, width: 918, height: 506 });
 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const previewSlotRef = useRef(null);
   const catInputRef = useRef(null);
   const chSearchInputRef = useRef(null);
   const catListRef = useRef(null);
@@ -255,6 +258,36 @@ const LiveTvView = React.memo(function LiveTvView({
   const chBufferTimerRef = useRef(null);
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
+
+  // Measure the exact screen rect of the preview slot so the document.body video portal aligns pixel-perfectly
+  const measurePreviewSlot = useCallback(function () {
+    const slot = previewSlotRef.current;
+    if (!slot || !slot.getBoundingClientRect) return;
+    const r = slot.getBoundingClientRect();
+    if (r && r.width > 100 && r.height > 100) {
+      setPreviewRect({
+        top: Math.round(r.top),
+        left: Math.round(r.left),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      });
+    }
+  }, []);
+
+  useEffect(function () {
+    measurePreviewSlot();
+    const t = setTimeout(function () {
+      measurePreviewSlot();
+      if (videoRef.current) {
+        try { void videoRef.current.offsetHeight; } catch (e) { /* ignore */ }
+      }
+    }, 60);
+    window.addEventListener('resize', measurePreviewSlot);
+    return function () {
+      clearTimeout(t);
+      window.removeEventListener('resize', measurePreviewSlot);
+    };
+  }, [measurePreviewSlot, activeChannel, isFullScreen]);
 
   // Defer heavy bucketing by 1 animation frame so opening Live TV shows the loading spinner immediately
   useEffect(function () {
@@ -455,7 +488,7 @@ const LiveTvView = React.memo(function LiveTvView({
 
     if (enterNavMode === true) {
       setTimeout(function () {
-        const osdEl = document.querySelector('.live-stage.fullscreen .player-osd');
+        const osdEl = document.querySelector('.live-video-portal.fullscreen .player-osd');
         if (osdEl && (!document.activeElement || !osdEl.contains(document.activeElement))) {
           if (fsExitBtnRef.current) {
             try { fsExitBtnRef.current.focus(); } catch (e) { /* ignore */ }
@@ -1160,338 +1193,341 @@ const LiveTvView = React.memo(function LiveTvView({
         </div>
 
         <div className="live-preview-content">
-          {/* Persistent Live Video Stage (expands seamlessly to Full Screen with ZERO re-buffering!) */}
-          <div
-            className={'live-stage' + (isFullScreen ? ' fullscreen' : '')}
-            data-modal-scope={isFullScreen ? 'live-fullscreen' : undefined}
-            onClick={function () {
-              if (!activeChannel) return;
-              if (!isFullScreen) {
-                enterFullScreen();
-              } else {
-                showFsOsd(true);
-              }
-            }}
-          >
-            {activeChannel ? (
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: '#000000',
-                  overflow: 'hidden',
-                }}
-              >
-                <video
-                  ref={videoRef}
-                  className="player-video-el"
-                  preload="auto"
-                  style={aspectMode.style}
-                  playsInline
-                />
-              </div>
-            ) : (
-              <div className="live-stage-empty">
-                <AppIcon name="live" size={68} color="#22d3ee" style={{ marginBottom: 16 }} />
-                <div style={{ fontSize: 26, fontWeight: 800, color: '#ffffff', marginBottom: 8 }}>
-                  Live TV Preview
+          {/* Preview Slot Frame (actual <video> mounts in a top-level document.body portal with ZERO clipped ancestors for LG webOS 4.0!) */}
+          <div className="live-stage-slot" onClick={function () { if (activeChannel && !isFullScreen) enterFullScreen(); }}>
+            <div ref={previewSlotRef} className="live-stage-inner">
+              {!activeChannel && (
+                <div className="live-stage-empty">
+                  <AppIcon name="live" size={68} color="#22d3ee" style={{ marginBottom: 16 }} />
+                  <div style={{ fontSize: 26, fontWeight: 800, color: '#ffffff', marginBottom: 8 }}>
+                    Live TV Preview
+                  </div>
+                  <div style={{ fontSize: 17, color: '#94a3b8', maxWidth: 460 }}>
+                    Select any channel from the list to preview it live with what is casting now. Click the same channel again to watch in Full Screen.
+                  </div>
                 </div>
-                <div style={{ fontSize: 17, color: '#94a3b8', maxWidth: 460 }}>
-                  Select any channel from the list to preview it live with what is casting now. Click the same channel again to watch in Full Screen.
+              )}
+            </div>
+          </div>
+
+          {/* Persistent Top-Level Hardware Video Portal (Direct child of document.body — identical to VideoPlayer.jsx on LG webOS 4.0!) */}
+          {activeChannel && createPortal(
+            <div
+              className={'live-video-portal' + (isFullScreen ? ' fullscreen' : '')}
+              data-modal-scope={isFullScreen ? 'live-fullscreen' : undefined}
+              style={isFullScreen ? undefined : {
+                top: previewRect.top,
+                left: previewRect.left,
+                width: previewRect.width,
+                height: previewRect.height,
+              }}
+              onClick={function () {
+                if (!isFullScreen) {
+                  enterFullScreen();
+                } else {
+                  showFsOsd(true);
+                }
+              }}
+            >
+              <video
+                ref={videoRef}
+                className="live-video-el"
+                width={isFullScreen ? 1920 : previewRect.width}
+                height={isFullScreen ? 1080 : previewRect.height}
+                preload="auto"
+                style={Object.assign({}, aspectMode.style, { backgroundColor: 'transparent' })}
+                playsInline
+              />
+
+              {/* Buffering Spinner inside Preview or Full Screen */}
+              {isBuffering && !streamError && (
+                <div className="smarters-player-buffering">
+                  <LoadingSpinner
+                    size={isFullScreen ? 60 : 48}
+                    label="Connecting Live Stream..."
+                    sublabel={activeChannel.title}
+                  />
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Buffering Spinner inside Preview or Full Screen */}
-            {activeChannel && isBuffering && !streamError && (
-              <div className="smarters-player-buffering">
-                <LoadingSpinner
-                  size={isFullScreen ? 60 : 48}
-                  label="Connecting Live Stream..."
-                  sublabel={activeChannel.title}
-                />
-              </div>
-            )}
+              {/* Stream Error inside Preview or Full Screen */}
+              {streamError && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '36%',
+                    left: '12%',
+                    right: '12%',
+                    padding: 20,
+                    borderRadius: 14,
+                    backgroundColor: 'rgba(12, 16, 24, 0.94)',
+                    border: '2px solid rgba(239, 68, 68, 0.5)',
+                    textAlign: 'center',
+                    zIndex: 25,
+                  }}
+                >
+                  <div style={{ fontSize: 19, fontWeight: 700, color: '#fca5a5' }}>{streamError}</div>
+                </div>
+              )}
 
-            {/* Stream Error inside Preview or Full Screen */}
-            {activeChannel && streamError && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '36%',
-                  left: '12%',
-                  right: '12%',
-                  padding: 20,
-                  borderRadius: 14,
-                  backgroundColor: 'rgba(12, 16, 24, 0.94)',
-                  border: '2px solid rgba(239, 68, 68, 0.5)',
-                  textAlign: 'center',
-                  zIndex: 25,
-                }}
-              >
-                <div style={{ fontSize: 19, fontWeight: 700, color: '#fca5a5' }}>{streamError}</div>
-              </div>
-            )}
+              {/* Preview Hint Pill (only in Preview mode) */}
+              {!isFullScreen && !isBuffering && !streamError && (
+                <div className="live-preview-hint-pill">
+                  ⛶ Press OK again for Full Screen
+                </div>
+              )}
 
-            {/* Preview Hint Pill (only in Preview mode) */}
-            {activeChannel && !isFullScreen && !isBuffering && !streamError && (
-              <div className="live-preview-hint-pill">
-                ⛶ Press OK again for Full Screen
-              </div>
-            )}
+              {/* Status Toast (Aspect Ratio, etc.) in Full Screen */}
+              {isFullScreen && hudToast && (
+                <div
+                  className="player-hud-toast"
+                  style={{
+                    position: 'absolute',
+                    top: '14%',
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    padding: '12px 26px',
+                    borderRadius: 16,
+                    backgroundColor: 'rgba(5, 8, 16, 0.92)',
+                    border: '2px solid #22d3ee',
+                    fontSize: 22,
+                    fontWeight: 800,
+                    color: '#f8fafc',
+                    textAlign: 'center',
+                    zIndex: 30,
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {hudToast}
+                </div>
+              )}
 
-            {/* Status Toast (Aspect Ratio, etc.) in Full Screen */}
-            {isFullScreen && hudToast && (
-              <div
-                className="player-hud-toast"
-                style={{
-                  position: 'absolute',
-                  top: '14%',
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  padding: '12px 26px',
-                  borderRadius: 16,
-                  backgroundColor: 'rgba(5, 8, 16, 0.92)',
-                  border: '2px solid #22d3ee',
-                  fontSize: 22,
-                  fontWeight: 800,
-                  color: '#f8fafc',
-                  textAlign: 'center',
-                  zIndex: 30,
-                  pointerEvents: 'none',
-                }}
-              >
-                {hudToast}
-              </div>
-            )}
-
-            {/* Full-Screen Live TV OSD Overlay (Channel Banner + Controls) */}
-            {isFullScreen && activeChannel && fsOsdVisible && (
-              <div className="player-osd smarters-player-osd" onClick={function (e) { e.stopPropagation(); }}>
-                <div className="smarters-player-top">
-                  <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, flex: 1, marginRight: 20 }}>
-                    <button
-                      ref={fsExitBtnRef}
-                      type="button"
-                      data-focusable="true"
-                      className="smarters-icon-btn"
-                      style={{ marginRight: 16 }}
-                      onClick={exitFullScreenToPreview}
-                      title="Back to Live Preview"
-                      aria-label="Back to Live Preview"
-                    >
-                      ←
-                    </button>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
-                        <span
-                          style={{
-                            padding: '3px 10px',
-                            borderRadius: 6,
-                            fontSize: 13,
-                            fontWeight: 900,
-                            backgroundColor: '#ef4444',
-                            color: '#ffffff',
-                            marginRight: 12,
-                            flexShrink: 0,
-                          }}
-                        >
-                          ● LIVE {activeChannelIndex >= 0 ? ('#' + (activeChannelIndex + 1)) : ''}
-                        </span>
-                        <h2
-                          style={{
-                            fontSize: 28,
-                            fontWeight: 800,
-                            margin: 0,
-                            color: '#ffffff',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          dir="auto"
-                        >
-                          {activeChannel.title}
-                        </h2>
-                      </div>
-                      <div style={{ fontSize: 15, color: '#cbd5e1' }} dir="auto">
-                        {activeChannel.group || 'Live TV'} • {usingNativeFallback ? 'Native Player' : 'HLS Fast Live'}
+              {/* Full-Screen Live TV OSD Overlay (Channel Banner + Controls) */}
+              {isFullScreen && fsOsdVisible && (
+                <div className="player-osd smarters-player-osd" onClick={function (e) { e.stopPropagation(); }}>
+                  <div className="smarters-player-top">
+                    <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, flex: 1, marginRight: 20 }}>
+                      <button
+                        ref={fsExitBtnRef}
+                        type="button"
+                        data-focusable="true"
+                        className="smarters-icon-btn"
+                        style={{ marginRight: 16 }}
+                        onClick={exitFullScreenToPreview}
+                        title="Back to Live Preview"
+                        aria-label="Back to Live Preview"
+                      >
+                        ←
+                      </button>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
+                          <span
+                            style={{
+                              padding: '3px 10px',
+                              borderRadius: 6,
+                              fontSize: 13,
+                              fontWeight: 900,
+                              backgroundColor: '#ef4444',
+                              color: '#ffffff',
+                              marginRight: 12,
+                              flexShrink: 0,
+                            }}
+                          >
+                            ● LIVE {activeChannelIndex >= 0 ? ('#' + (activeChannelIndex + 1)) : ''}
+                          </span>
+                          <h2
+                            style={{
+                              fontSize: 28,
+                              fontWeight: 800,
+                              margin: 0,
+                              color: '#ffffff',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            dir="auto"
+                          >
+                            {activeChannel.title}
+                          </h2>
+                        </div>
+                        <div style={{ fontSize: 15, color: '#cbd5e1' }} dir="auto">
+                          {activeChannel.group || 'Live TV'} • {usingNativeFallback ? 'Native Player' : 'HLS Fast Live'}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      className={'smarters-osd-pill' + (aspectIdx !== 0 ? ' active' : '')}
-                      onClick={cycleAspectRatio}
-                    >
-                      Aspect: {aspectMode.label}
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        className={'smarters-osd-pill' + (aspectIdx !== 0 ? ' active' : '')}
+                        onClick={cycleAspectRatio}
+                      >
+                        Aspect: {aspectMode.label}
+                      </button>
 
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      className="smarters-osd-pill"
-                      onClick={function () { setOpenDrawer(openDrawer === 'audio' ? null : 'audio'); showFsOsd(true); }}
-                    >
-                      Audio ({audioTracks.length || 1})
-                    </button>
-
-                    {qualities.length > 0 && (
                       <button
                         type="button"
                         data-focusable="true"
                         className="smarters-osd-pill"
-                        onClick={function () { setOpenDrawer(openDrawer === 'quality' ? null : 'quality'); showFsOsd(true); }}
+                        onClick={function () { setOpenDrawer(openDrawer === 'audio' ? null : 'audio'); showFsOsd(true); }}
                       >
-                        {selectedQuality === -1 ? 'Auto HD' : (qualities[selectedQuality] ? qualities[selectedQuality].label : 'Auto')}
+                        Audio ({audioTracks.length || 1})
                       </button>
-                    )}
 
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      className={'smarters-osd-pill' + (activeIsFavorite ? ' active' : '')}
-                      onClick={function () { onToggleFavorite(activeChannel); showFsOsd(true); }}
-                    >
-                      {activeIsFavorite ? '★' : '☆'}
-                    </button>
-
-                    {onTriggerTestAzan && (
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        className="smarters-osd-pill"
-                        onClick={function () { onTriggerTestAzan(); }}
-                        title="Test Azan Auto-Pause"
-                      >
-                        <AppIcon name="azan" size={16} color="#f0c94d" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {openDrawer && (
-                  <div
-                    className="panel player-drawer"
-                    style={{
-                      alignSelf: 'flex-end',
-                      marginRight: 38,
-                      width: 400,
-                      backgroundColor: 'rgba(8, 13, 24, 0.96)',
-                      border: '2px solid rgba(34, 211, 238, 0.45)',
-                      pointerEvents: 'auto',
-                    }}
-                  >
-                    <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginBottom: 12 }}>
-                      {openDrawer === 'quality' ? 'Video Quality' : 'Audio Tracks'}
-                    </div>
-                    {openDrawer === 'quality' ? (
-                      <div className="btn-row">
+                      {qualities.length > 0 && (
                         <button
                           type="button"
                           data-focusable="true"
-                          className={'chip' + (selectedQuality === -1 ? ' active' : '')}
-                          onClick={function () { handleSelectQuality(-1); }}
+                          className="smarters-osd-pill"
+                          onClick={function () { setOpenDrawer(openDrawer === 'quality' ? null : 'quality'); showFsOsd(true); }}
                         >
-                          Auto
+                          {selectedQuality === -1 ? 'Auto HD' : (qualities[selectedQuality] ? qualities[selectedQuality].label : 'Auto')}
                         </button>
-                        {qualities.map(function (q) {
-                          return (
-                            <button
-                              key={q.index}
-                              type="button"
-                              data-focusable="true"
-                              className={'chip' + (selectedQuality === q.index ? ' active' : '')}
-                              onClick={function () { handleSelectQuality(q.index); }}
-                            >
-                              {q.label}
-                            </button>
-                          );
-                        })}
+                      )}
+
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        className={'smarters-osd-pill' + (activeIsFavorite ? ' active' : '')}
+                        onClick={function () { onToggleFavorite(activeChannel); showFsOsd(true); }}
+                      >
+                        {activeIsFavorite ? '★' : '☆'}
+                      </button>
+
+                      {onTriggerTestAzan && (
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          className="smarters-osd-pill"
+                          onClick={function () { onTriggerTestAzan(); }}
+                          title="Test Azan Auto-Pause"
+                        >
+                          <AppIcon name="azan" size={16} color="#f0c94d" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {openDrawer && (
+                    <div
+                      className="panel player-drawer"
+                      style={{
+                        alignSelf: 'flex-end',
+                        marginRight: 38,
+                        width: 400,
+                        backgroundColor: 'rgba(8, 13, 24, 0.96)',
+                        border: '2px solid rgba(34, 211, 238, 0.45)',
+                        pointerEvents: 'auto',
+                      }}
+                    >
+                      <div style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8', marginBottom: 12 }}>
+                        {openDrawer === 'quality' ? 'Video Quality' : 'Audio Tracks'}
                       </div>
-                    ) : (
-                      <div className="btn-row">
-                        {audioTracks.length === 0 ? (
-                          <div style={{ fontSize: 14, color: '#98a2b3' }}>Default Audio Track</div>
-                        ) : (
-                          audioTracks.map(function (a) {
+                      {openDrawer === 'quality' ? (
+                        <div className="btn-row">
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            className={'chip' + (selectedQuality === -1 ? ' active' : '')}
+                            onClick={function () { handleSelectQuality(-1); }}
+                          >
+                            Auto
+                          </button>
+                          {qualities.map(function (q) {
                             return (
                               <button
-                                key={a.index}
+                                key={q.index}
                                 type="button"
                                 data-focusable="true"
-                                className={'chip' + (selectedAudio === a.index ? ' active' : '')}
-                                onClick={function () { handleSelectAudio(a.index); }}
+                                className={'chip' + (selectedQuality === q.index ? ' active' : '')}
+                                onClick={function () { handleSelectQuality(q.index); }}
                               >
-                                {a.label}
+                                {q.label}
                               </button>
                             );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
+                          })}
+                        </div>
+                      ) : (
+                        <div className="btn-row">
+                          {audioTracks.length === 0 ? (
+                            <div style={{ fontSize: 14, color: '#98a2b3' }}>Default Audio Track</div>
+                          ) : (
+                            audioTracks.map(function (a) {
+                              return (
+                                <button
+                                  key={a.index}
+                                  type="button"
+                                  data-focusable="true"
+                                  className={'chip' + (selectedAudio === a.index ? ' active' : '')}
+                                  onClick={function () { handleSelectAudio(a.index); }}
+                                >
+                                  {a.label}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                <div className="smarters-player-bottom">
-                  <div className="smarters-seek-row">
-                    <span className="live-epg-now-badge">NOW</span>
-                    <span style={{ fontSize: 18, fontWeight: 700, color: '#ffffff', marginRight: 20 }} dir="auto">
-                      {nowProgram ? nowProgram.title : activeChannel.title}
-                    </span>
-                    {nextProgram && (
-                      <span style={{ fontSize: 15, color: '#94a3b8' }} dir="auto">
-                        Next: {nextProgram.title}
+                  <div className="smarters-player-bottom">
+                    <div className="smarters-seek-row">
+                      <span className="live-epg-now-badge">NOW</span>
+                      <span style={{ fontSize: 18, fontWeight: 700, color: '#ffffff', marginRight: 20 }} dir="auto">
+                        {nowProgram ? nowProgram.title : activeChannel.title}
                       </span>
-                    )}
-                  </div>
+                      {nextProgram && (
+                        <span style={{ fontSize: 15, color: '#94a3b8' }} dir="auto">
+                          Next: {nextProgram.title}
+                        </span>
+                      )}
+                    </div>
 
-                  <div className="smarters-bottom-controls">
-                    <div className="smarters-bottom-side">
-                      <div style={{ fontSize: 14, color: '#94a3b8' }}>
-                        ▲ / ▼: Prev / Next Channel • OK: Controls • Back: Live Preview
+                    <div className="smarters-bottom-controls">
+                      <div className="smarters-bottom-side">
+                        <div style={{ fontSize: 14, color: '#94a3b8' }}>
+                          ▲ / ▼: Prev / Next Channel • OK: Controls • Back: Live Preview
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="smarters-transport-group">
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        className="smarters-transport-btn"
-                        onClick={function () { zapChannel(-1); }}
-                      >
-                        ▲ Prev CH
-                      </button>
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        className="smarters-transport-btn"
-                        onClick={function () { zapChannel(1); }}
-                      >
-                        Next CH ▼
-                      </button>
-                    </div>
+                      <div className="smarters-transport-group">
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          className="smarters-transport-btn"
+                          onClick={function () { zapChannel(-1); }}
+                        >
+                          ▲ Prev CH
+                        </button>
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          className="smarters-transport-btn"
+                          onClick={function () { zapChannel(1); }}
+                        >
+                          Next CH ▼
+                        </button>
+                      </div>
 
-                    <div className="smarters-bottom-side right">
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        className="smarters-osd-pill danger"
-                        onClick={exitFullScreenToPreview}
-                      >
-                        ✕ Preview
-                      </button>
+                      <div className="smarters-bottom-side right">
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          className="smarters-osd-pill danger"
+                          onClick={exitFullScreenToPreview}
+                        >
+                          ✕ Preview
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>,
+            document.body
+          )}
 
           {/* Now Casting (EPG) Details Card below Preview */}
           <div className="live-epg-card">
