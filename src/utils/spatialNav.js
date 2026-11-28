@@ -154,10 +154,10 @@ export function findNextFocusable(currentEl, direction, scopeRoot, options) {
     return candidates[0];
   }
 
-  // Exact sequential row-by-row Up/Down inside vertical sidebar lists
-  if (direction === 'up' || direction === 'down') {
-    const vList = findVerticalListAncestor(currentEl);
-    if (vList) {
+  // Inside vertical sidebar lists ([data-vertical-list="true"])
+  const vList = findVerticalListAncestor(currentEl);
+  if (vList) {
+    if (direction === 'up' || direction === 'down') {
       const listItems = getFocusableElements(vList);
       const idx = listItems.indexOf(currentEl);
       if (idx !== -1) {
@@ -170,6 +170,27 @@ export function findNextFocusable(currentEl, direction, scopeRoot, options) {
         // When at top item (idx === 0) and pressing Up while holding repeat, stop at top cleanly
         if (direction === 'up' && isRepeat) {
           return null;
+        }
+      }
+    }
+
+    // Pressing Right from ANY category row moves directly into the active Movies/Series/Live grid!
+    if (direction === 'right') {
+      const targetGrid = (scopeRoot || document).querySelector('[data-grid-nav="true"]');
+      if (targetGrid) {
+        const gridCards = getFocusableElements(targetGrid);
+        if (gridCards.length > 0) {
+          // Prefer the first visible card in column 0 near the top of the grid viewport
+          const scrollWrap = findScrollableParent(gridCards[0]);
+          const viewTop = scrollWrap ? scrollWrap.getBoundingClientRect().top : 0;
+          const viewBottom = scrollWrap ? scrollWrap.getBoundingClientRect().bottom : window.innerHeight;
+          for (let g = 0; g < gridCards.length; g += 1) {
+            const r = gridCards[g].getBoundingClientRect();
+            if (r.bottom > viewTop + 20 && r.top < viewBottom - 20) {
+              return gridCards[g];
+            }
+          }
+          return gridCards[0];
         }
       }
     }
@@ -209,7 +230,16 @@ export function findNextFocusable(currentEl, direction, scopeRoot, options) {
 
       if (direction === 'left') {
         if (col > 0) return cards[idx - 1];
-        // At column 0: fall through to spatial nav so Left moves cleanly into the Categories sidebar
+        // At column 0: move cleanly back to the currently selected category in the sidebar!
+        const sidebarList = (scopeRoot || document).querySelector('[data-vertical-list="true"]');
+        if (sidebarList) {
+          const activeCat = sidebarList.querySelector('.smarters-cat-row.active[data-focusable="true"]');
+          if (activeCat && isElementVisible(activeCat)) {
+            return activeCat;
+          }
+          const sidebarItems = getFocusableElements(sidebarList);
+          if (sidebarItems.length > 0) return sidebarItems[0];
+        }
       }
     }
   }
