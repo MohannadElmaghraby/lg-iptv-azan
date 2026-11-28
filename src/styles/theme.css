@@ -2270,13 +2270,15 @@ select {
 }
 
 .details-cast-avatar {
-  width: 58px;
-  min-width: 58px;
-  height: 58px;
+  width: 78px;
+  min-width: 78px;
+  height: 78px;
   border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(56, 189, 248, 0.55);
   background: linear-gradient(145deg, #0ea5e9 0%, #1d4ed8 100%);
   color: #ffffff;
-  font-size: 21px;
+  font-size: 24px;
   font-weight: 900;
   display: flex;
   align-items: center;
@@ -2285,7 +2287,16 @@ select {
 }
 
 .details-cast-avatar.director {
+  border-color: rgba(250, 204, 21, 0.7);
   background: linear-gradient(145deg, #f59e0b 0%, #b45309 100%);
+}
+
+.details-cast-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
 }
 
 .details-cast-info {
@@ -2314,4 +2325,28 @@ select {
 .details-cast-role.director {
   color: #facc15;
 }
+
+/* =====================================================================
+   Zero-Lag Instant TV Focus Highlight for LG webOS 4.0 (Chromium 53)
+   Removes 140ms transition & heavy blur box-shadow animations during fast
+   grid & category scrolling so the highlight snaps on the exact scroll frame.
+   ===================================================================== */
+.smarters-cat-row,
+[data-grid-card='true'] {
+  transition: none !important;
+}
+
+[data-grid-card='true']:focus {
+  border-color: #22d3ee !important;
+  box-shadow: 0 0 0 3px #22d3ee !important;
+  transform: none !important;
+  z-index: 4;
+}
+
+.smarters-cat-row:focus,
+.smarters-cat-row.active:focus {
+  transform: none !important;
+  box-shadow: inset 0 0 0 2px #ffffff !important;
+}
+
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { fetchXtreamVodInfo, fetchXtreamSeriesEpisodes } from '../utils/xtreamClient.js';
+import { fetchCastPhotos, getCachedPersonPhoto } from '../utils/castPhotos.js';
 import {
   formatPlaybackTime,
   findWatchProgressForItem,
@@ -58,6 +59,27 @@ function getInitials(name) {
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function CastAvatar({ name, photoUrl, isDirector }) {
+  const [imgErr, setImgErr] = useState(false);
+  const src = (!imgErr && photoUrl) || '';
+
+  return (
+    <div className={'details-cast-avatar' + (isDirector ? ' director' : '')}>
+      {src ? (
+        <img
+          src={src}
+          alt={name}
+          className="details-cast-photo"
+          loading="lazy"
+          onError={function () { setImgErr(true); }}
+        />
+      ) : (
+        <span>{getInitials(name)}</span>
+      )}
+    </div>
+  );
 }
 
 function EpisodePreviewThumb({ ep, fallbackImg }) {
@@ -237,6 +259,38 @@ export default function DetailsView({
   const directorNames = useMemo(function () {
     return parseNamesList(info.director || (item && item.director));
   }, [info.director, item]);
+
+  const [castPhotoMap, setCastPhotoMap] = useState({});
+
+  useEffect(function () {
+    if (activeDetailTab !== 'cast') return undefined;
+    const allPeople = directorNames.concat(castNames);
+    if (allPeople.length === 0) return undefined;
+
+    let cancelled = false;
+    // Hydrate any cached portraits immediately
+    const initial = {};
+    for (let i = 0; i < allPeople.length; i += 1) {
+      const cached = getCachedPersonPhoto(allPeople[i]);
+      if (cached) initial[allPeople[i]] = cached;
+    }
+    setCastPhotoMap(initial);
+
+    fetchCastPhotos(
+      allPeople,
+      function (personName, photoUrl) {
+        if (!cancelled && photoUrl) {
+          setCastPhotoMap(function (prev) {
+            if (prev[personName] === photoUrl) return prev;
+            return Object.assign({}, prev, { [personName]: photoUrl });
+          });
+        }
+      },
+      function () { return cancelled; }
+    );
+
+    return function () { cancelled = true; };
+  }, [activeDetailTab, directorNames, castNames]);
 
   if (!item) return null;
 
@@ -613,7 +667,7 @@ export default function DetailsView({
                       return (
                         <div key={'dir_' + name} className="details-cast-wrap">
                           <div className="details-cast-card">
-                            <div className="details-cast-avatar director">{getInitials(name)}</div>
+                            <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector />
                             <div className="details-cast-info">
                               <div className="details-cast-name" dir="auto">{name}</div>
                               <div className="details-cast-role director">Director</div>
@@ -626,7 +680,7 @@ export default function DetailsView({
                       return (
                         <div key={'cast_' + name} className="details-cast-wrap">
                           <div className="details-cast-card">
-                            <div className="details-cast-avatar">{getInitials(name)}</div>
+                            <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector={false} />
                             <div className="details-cast-info">
                               <div className="details-cast-name" dir="auto">{name}</div>
                               <div className="details-cast-role">Cast</div>

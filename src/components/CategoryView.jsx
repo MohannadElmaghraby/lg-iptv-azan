@@ -3,7 +3,6 @@ import MediaCard from './MediaCard.jsx';
 import TvKeyboard from './TvKeyboard.jsx';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
-import { isFavoriteItem } from '../utils/favorites.js';
 import {
   normalizeSearchText,
   prepareSearchIndex,
@@ -11,11 +10,11 @@ import {
   sortCatalogItems,
 } from '../utils/search.js';
 import { findWatchProgressForItem, formatPlaybackTime } from '../utils/watchProgress.js';
-import { formatCountdown } from '../utils/azan.js';
+import { formatCountdown, getNextPrayerInfo } from '../utils/azan.js';
 import { readStorage, writeStorage } from '../utils/storage.js';
 
 const INITIAL_ITEMS = 40;
-const ITEMS_BATCH = 30;
+const ITEMS_BATCH = 25;
 const INITIAL_GROUPS = 30;
 const GROUPS_BATCH = 25;
 const RECENT_LIST_LIMIT = 100;
@@ -28,14 +27,44 @@ const SORT_OPTIONS = [
   { id: 'default', label: 'Sort: Default Order' },
 ];
 
-export default function CategoryView({
+// Self-contained 1-second prayer pill so the 1s clock tick NEVER re-renders CategoryView or MediaCards!
+const CategoryPrayerPill = React.memo(function CategoryPrayerPill({ azanSettings, onOpenAzan }) {
+  const [tick, setTick] = useState(function () { return Date.now(); });
+
+  useEffect(function () {
+    const id = setInterval(function () {
+      setTick(Date.now());
+    }, 1000);
+    return function () { clearInterval(id); };
+  }, []);
+
+  if (!azanSettings || !onOpenAzan) return null;
+  const info = getNextPrayerInfo(new Date(tick), azanSettings);
+  const prayer = info && info.prayer;
+  if (!prayer) return null;
+
+  return (
+    <div
+      role="button"
+      className="status-pill prayer"
+      style={{ padding: '6px 14px', fontSize: 14, cursor: 'pointer' }}
+      onClick={onOpenAzan}
+      title="Next Prayer Countdown"
+    >
+      <span dir="rtl" style={{ marginRight: 6 }}>{prayer.ar}</span>
+      <span>• {prayer.en} {formatCountdown(info.remainingMs)}</span>
+    </div>
+  );
+});
+
+const CategoryView = React.memo(function CategoryView({
   categoryType, // 'live' | 'movies' | 'series'
   title,
   items,
   groups,
   favorites,
   continueWatching,
-  nextPrayerInfo,
+  azanSettings,
   kidsTimer,
   loadingSource,
   loadingMessage,
@@ -57,6 +86,8 @@ export default function CategoryView({
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showKeyboard, setShowKeyboard] = useState(false);
+  const itemBufferTimerRef = useRef(null);
+  const groupBufferTimerRef = useRef(null);
 
   const catInputRef = useRef(null);
   const catListRef = useRef(null);
@@ -200,25 +231,85 @@ export default function CategoryView({
     return filteredItems.slice(0, visibleItemCount);
   }, [filteredItems, visibleItemCount]);
 
-  const loadMoreItems = useCallback(function () {
-    setVisibleItemCount(function (prev) {
-      if (prev >= filteredItems.length) return prev;
-      return Math.min(filteredItems.length, prev + ITEMS_BATCH);
+  // O(1) favorite ID lookup so MediaCard rendering does zero linear scans
+  const favIdMap = useMemo(function () {
+    const map = Object.create(null);
+    const list = favorites || [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].id) map[list[i].id] = true;
+    }
+    return map;
+  }, [favorites]);
+
+  // Pre-build stable card view-models so React.memo on MediaCard skips unchanged cards completely
+  const preparedVisibleCards = useMemo(function () {
+    const isContinue = selectedMenu === 'CONTINUE';
+    const isLive = categoryType === 'live';
+    return visibleSlice.map(function (item) {
+      const savedProg = !isContinue && !isLive
+        ? findWatchProgressForItem(continueWatching, item)
+        : null;
+      const cardItem = savedProg
+        ? Object.assign({}, item, {
+            currentTime: savedProg.currentTime,
+            duration: savedProg.duration,
+            progressPercent: savedProg.progressPercent,
+          })
+        : item;
+      return {
+        id: item.id,
+        cardItem,
+        showProgress: isContinue || Boolean(savedProg),
+      };
     });
+  }, [visibleSlice, selectedMenu, categoryType, continueWatching]);
+
+  // Deferred batch expansion so ArrowDown focus highlight paints immediately without waiting for React to mount 25 new DOM nodes
+  const scheduleLoadMoreItems = useCallback(function () {
+    if (itemBufferTimerRef.current) return;
+    itemBufferTimerRef.current = setTimeout(function () {
+      itemBufferTimerRef.current = null;
+      setVisibleItemCount(function (prev) {
+        if (prev >= filteredItems.length) return prev;
+        return Math.min(filteredItems.length, prev + ITEMS_BATCH);
+      });
+    }, 65);
   }, [filteredItems.length]);
 
-  const loadMoreGroups = useCallback(function () {
-    setVisibleGroupCount(function (prev) {
-      if (prev >= filteredGroups.length) return prev;
-      return Math.min(filteredGroups.length, prev + GROUPS_BATCH);
-    });
+  const scheduleLoadMoreGroups = useCallback(function () {
+    if (groupBufferTimerRef.current) return;
+    groupBufferTimerRef.current = setTimeout(function () {
+      groupBufferTimerRef.current = null;
+      setVisibleGroupCount(function (prev) {
+        if (prev >= filteredGroups.length) return prev;
+        return Math.min(filteredGroups.length, prev + GROUPS_BATCH);
+      });
+    }, 65);
   }, [filteredGroups.length]);
+
+  useEffect(function () {
+    return function () {
+      if (itemBufferTimerRef.current) clearTimeout(itemBufferTimerRef.current);
+      if (groupBufferTimerRef.current) clearTimeout(groupBufferTimerRef.current);
+    };
+  }, []);
 
   const handleGridScroll = function (e) {
     const el = e.currentTarget;
     if (!el) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 460) {
-      loadMoreItems();
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 520) {
+      scheduleLoadMoreItems();
+    }
+  };
+
+  const handleGridFocusCapture = function (e) {
+    const target = e.target;
+    if (!target || !target.getAttribute) return;
+    const rawIdx = target.getAttribute('data-card-idx');
+    if (rawIdx === null) return;
+    const cardIdx = Number(rawIdx);
+    if (cardIdx >= visibleSlice.length - 15 && visibleSlice.length < filteredItems.length) {
+      scheduleLoadMoreItems();
     }
   };
 
@@ -226,7 +317,7 @@ export default function CategoryView({
     const el = e.currentTarget;
     if (!el) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
-      loadMoreGroups();
+      scheduleLoadMoreGroups();
     }
   };
 
@@ -248,8 +339,6 @@ export default function CategoryView({
 
   const isPosterWall = categoryType === 'movies' || categoryType === 'series';
   const activeIconName = categoryType === 'live' ? 'live' : categoryType === 'movies' ? 'movies' : 'series';
-  const prayer = nextPrayerInfo && nextPrayerInfo.prayer;
-  const countdown = nextPrayerInfo ? formatCountdown(nextPrayerInfo.remainingMs) : '--:--';
 
   return (
     <div className="smarters-workspace">
@@ -420,8 +509,8 @@ export default function CategoryView({
                   className={'smarters-cat-row' + (selectedMenu === grp ? ' active' : '')}
                   onClick={function () { handleSelectMenu(grp); }}
                   onFocus={function () {
-                    if (grpIdx >= visibleGroups.length - 6 && visibleGroups.length < filteredGroups.length) {
-                      loadMoreGroups();
+                    if (grpIdx >= visibleGroups.length - 8 && visibleGroups.length < filteredGroups.length) {
+                      scheduleLoadMoreGroups();
                     }
                   }}
                 >
@@ -485,18 +574,7 @@ export default function CategoryView({
               </div>
             )}
 
-            {prayer && onOpenAzan && (
-              <div
-                role="button"
-                className="status-pill prayer"
-                style={{ padding: '6px 14px', fontSize: 14, cursor: 'pointer' }}
-                onClick={onOpenAzan}
-                title="Next Prayer Countdown"
-              >
-                <span dir="rtl" style={{ marginRight: 6 }}>{prayer.ar}</span>
-                <span>• {prayer.en} {countdown}</span>
-              </div>
-            )}
+            <CategoryPrayerPill azanSettings={azanSettings} onOpenAzan={onOpenAzan} />
           </div>
 
           {/* Centered Active Category Name */}
@@ -606,7 +684,7 @@ export default function CategoryView({
                 })}
               </div>
             </div>
-          ) : visibleSlice.length === 0 ? (
+          ) : preparedVisibleCards.length === 0 ? (
             <div className="panel" style={{ textAlign: 'center', padding: '56px 24px' }}>
               <h3 style={{ fontSize: 22, margin: '0 0 8px 0' }}>
                 {debouncedQuery
@@ -625,35 +703,22 @@ export default function CategoryView({
             <>
               <div
                 data-grid-nav="true"
+                onFocusCapture={handleGridFocusCapture}
                 className={isPosterWall ? ('smarters-poster-grid' + (!sidebarOpen ? ' expanded' : '')) : 'cards-grid'}
               >
-                {visibleSlice.map(function (item, cardIdx) {
+                {preparedVisibleCards.map(function (entry, cardIdx) {
                   const isContinue = selectedMenu === 'CONTINUE';
-                  const savedProg = !isContinue && categoryType !== 'live'
-                    ? findWatchProgressForItem(continueWatching, item)
-                    : null;
-                  const cardItem = savedProg
-                    ? Object.assign({}, item, {
-                        currentTime: savedProg.currentTime,
-                        duration: savedProg.duration,
-                        progressPercent: savedProg.progressPercent,
-                      })
-                    : item;
                   return (
                     <MediaCard
-                      key={item.id}
-                      item={cardItem}
-                      isFavorite={isFavoriteItem(favorites, item.id)}
+                      key={entry.id}
+                      cardIdx={cardIdx}
+                      item={entry.cardItem}
+                      isFavorite={Boolean(favIdMap[entry.id])}
                       onSelect={isContinue ? onResumeItem : onSelectItem}
                       onToggleFavorite={onToggleFavorite}
                       onRemoveProgress={isContinue ? onRemoveContinueItem : null}
-                      showProgress={isContinue || Boolean(savedProg)}
+                      showProgress={entry.showProgress}
                       posterWall={isPosterWall}
-                      onFocus={function () {
-                        if (cardIdx >= visibleSlice.length - 12 && visibleSlice.length < filteredItems.length) {
-                          loadMoreItems();
-                        }
-                      }}
                     />
                   );
                 })}
@@ -670,4 +735,6 @@ export default function CategoryView({
       </div>
     </div>
   );
-}
+});
+
+export default CategoryView;

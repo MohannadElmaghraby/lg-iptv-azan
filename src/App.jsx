@@ -335,7 +335,7 @@ export default function App() {
     return getNextPrayerInfo(now, azanSettings);
   }, [now, azanSettings]);
 
-  const handleToggleFavorite = function (item) {
+  const handleToggleFavorite = useCallback(function (item) {
     if (!item) return;
     setFavorites(function (prev) {
       const wasFav = prev.some(function (f) { return f.id === item.id; });
@@ -347,7 +347,7 @@ export default function App() {
       }, 2200);
       return toggleFavoriteItem(prev, item);
     });
-  };
+  }, []);
 
   const handleSaveProgress = useCallback(function (payload) {
     setWatchProgress(function (prev) {
@@ -355,31 +355,34 @@ export default function App() {
     });
   }, []);
 
-  const handleRemoveContinueItem = function (id) {
+  const handleRemoveContinueItem = useCallback(function (id) {
     setWatchProgress(function (prev) {
       return removeWatchProgressById(prev, id);
     });
-  };
+  }, []);
 
-  const handleClearAllContinue = function () {
+  const handleClearAllContinue = useCallback(function () {
     setWatchProgress(clearAllWatchProgress());
-  };
+  }, []);
 
-  const startPlayback = function (item, startSec) {
+  const startPlayback = useCallback(function (item, startSec) {
     setPlayingStartSec(startSec || 0);
     setPlayingItem(item);
-  };
+  }, []);
 
-  const handleSelectItem = function (item) {
+  const handleSelectItem = useCallback(function (item) {
     if (!item) return;
     if (item.type === 'movies' || item.type === 'series' || item.isSeriesContainer) {
       setDetailsItem(item);
       return;
     }
     startPlayback(item, 0);
-  };
+  }, [startPlayback]);
 
-  const handleResumeCardSelect = function (entry) {
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+
+  const handleResumeCardSelect = useCallback(function (entry) {
     if (entry.isKidsLesson && entry.lessonId) {
       const found = KIDS_LEARNING_LESSONS.find(function (l) { return l.id === entry.lessonId; });
       if (found) {
@@ -389,14 +392,19 @@ export default function App() {
     }
     // If clicking a Movie or Series from Continue Watching, open the full Details page (with Resume right at the top!)
     if (entry && (entry.type === 'movies' || entry.type === 'series')) {
+      const curCat = catalogRef.current;
       const matchedCatalogItem =
-        (entry.seriesId && catalog.series.find(function (s) { return String(s.seriesId) === String(entry.seriesId); })) ||
-        catalog.items.find(function (it) { return it.id === entry.id || (entry.url && it.url === entry.url); });
+        (entry.seriesId && curCat.series.find(function (s) { return String(s.seriesId) === String(entry.seriesId); })) ||
+        curCat.items.find(function (it) { return it.id === entry.id || (entry.url && it.url === entry.url); });
       setDetailsItem(matchedCatalogItem || entry);
       return;
     }
     setResumePromptEntry(entry);
-  };
+  }, []);
+
+  const handleBackHome = useCallback(function () { setActiveTab('home'); }, []);
+  const handleOpenAzan = useCallback(function () { setActiveTab('azan'); }, []);
+  const handleOpenKids = useCallback(function () { setActiveTab('kids'); }, []);
 
   // Global LG webOS 4.0 D-pad Spatial Navigation & Back key handler
   useEffect(function () {
@@ -550,11 +558,11 @@ export default function App() {
           <CategoryView
             categoryType={activeTab}
             title={activeTab === 'live' ? 'Live TV' : activeTab === 'movies' ? 'Movies' : 'Series'}
-            items={catalog[activeTab] || []}
-            groups={(catalog.groups && catalog.groups[activeTab]) || []}
+            items={catalog[activeTab] || EMPTY_CATALOG.items}
+            groups={(catalog.groups && catalog.groups[activeTab]) || EMPTY_CATALOG.groups.live}
             favorites={favorites}
             continueWatching={watchProgress}
-            nextPrayerInfo={nextPrayerInfo}
+            azanSettings={azanSettings}
             kidsTimer={kidsTimer}
             loadingSource={loadingSource}
             loadingMessage={loadingMessage}
@@ -562,9 +570,9 @@ export default function App() {
             onResumeItem={handleResumeCardSelect}
             onRemoveContinueItem={handleRemoveContinueItem}
             onToggleFavorite={handleToggleFavorite}
-            onBackHome={function () { setActiveTab('home'); }}
-            onOpenAzan={function () { setActiveTab('azan'); }}
-            onOpenKids={function () { setActiveTab('kids'); }}
+            onBackHome={handleBackHome}
+            onOpenAzan={handleOpenAzan}
+            onOpenKids={handleOpenKids}
           />
         </div>
       ) : (

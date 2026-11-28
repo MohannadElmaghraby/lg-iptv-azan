@@ -5,7 +5,7 @@ import { WEBOS_KEYS } from '../utils/spatialNav.js';
 
 const LONG_PRESS_MS = 550;
 
-export default function MediaCard({
+const MediaCard = React.memo(function MediaCard({
   item,
   isFavorite,
   onSelect,
@@ -13,6 +13,7 @@ export default function MediaCard({
   onRemoveProgress,
   showProgress,
   posterWall,
+  cardIdx,
   onFocus,
 }) {
   const [imgError, setImgError] = useState(false);
@@ -150,6 +151,7 @@ export default function MediaCard({
           type="button"
           data-focusable="true"
           data-grid-card="true"
+          data-card-idx={cardIdx}
           className="smarters-poster-card media-card"
           onClick={handleCardClick}
           onFocus={onFocus}
@@ -243,6 +245,7 @@ export default function MediaCard({
         type="button"
         data-focusable="true"
         data-grid-card="true"
+        data-card-idx={cardIdx}
         className="media-card"
         onClick={handleCardClick}
         onFocus={onFocus}
@@ -293,4 +296,6 @@ export default function MediaCard({
       </button>
     </div>
   );
-}
+});
+
+export default MediaCard;

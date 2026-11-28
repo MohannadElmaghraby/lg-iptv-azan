@@ -94,8 +94,9 @@ function findGridNavAncestor(el) {
 function detectGridColumns(cards) {
   if (!cards || cards.length <= 1) return 1;
   const firstTop = cards[0].getBoundingClientRect().top;
+  const limit = Math.min(cards.length, 12);
   let cols = 1;
-  for (let i = 1; i < cards.length; i += 1) {
+  for (let i = 1; i < limit; i += 1) {
     if (Math.abs(cards[i].getBoundingClientRect().top - firstTop) <= 24) {
       cols += 1;
     } else {
@@ -127,7 +128,12 @@ export function scrollElementIntoViewNearest(el, container, pad) {
 export function focusElement(el) {
   if (!el || typeof el.focus !== 'function') return;
   const scrollParent = findScrollableParent(el);
-  const prevTop = scrollParent ? scrollParent.scrollTop : 0;
+
+  // Scroll container to nearest edge FIRST, then focus without scroll jump so scroll + highlight paint in one frame
+  if (scrollParent) {
+    scrollElementIntoViewNearest(el, scrollParent, 16);
+  }
+  const targetTop = scrollParent ? scrollParent.scrollTop : 0;
 
   try {
     el.focus({ preventScroll: true });
@@ -135,113 +141,118 @@ export function focusElement(el) {
     el.focus();
   }
 
-  // Chromium 53 ignores preventScroll and jumps scrollTop during focus(); restore & scroll nearest-edge
-  if (scrollParent) {
-    scrollParent.scrollTop = prevTop;
-    scrollElementIntoViewNearest(el, scrollParent, 16);
+  // Chromium 53 ignores preventScroll; restore exact targetTop if focus() nudged it
+  if (scrollParent && scrollParent.scrollTop !== targetTop) {
+    scrollParent.scrollTop = targetTop;
   }
 }
 
+function getDirectGridCards(container) {
+  const nodes = container.querySelectorAll('[data-focusable="true"]');
+  const list = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (!nodes[i].disabled) list.push(nodes[i]);
+  }
+  return list;
+}
+
 /**
- * Spatial direction finder using center-to-center distance with directional alignment bias,
- * plus exact sequential stepping inside [data-vertical-list="true"] and [data-grid-nav="true"].
+ * Spatial direction finder using fast O(N_local) paths inside [data-vertical-list="true"]
+ * and [data-grid-nav="true"] (zero full-page getBoundingClientRect reflows during TV scrolling!),
+ * falling back to full spatial distance search for cross-section jumps.
  */
 export function findNextFocusable(currentEl, direction, scopeRoot, options) {
   const isRepeat = Boolean(options && options.isRepeat);
-  const candidates = getFocusableElements(scopeRoot);
-  if (candidates.length === 0) return null;
-  if (!currentEl || candidates.indexOf(currentEl) === -1) {
-    return candidates[0];
-  }
 
-  // Inside vertical sidebar lists ([data-vertical-list="true"])
-  const vList = findVerticalListAncestor(currentEl);
-  if (vList) {
-    if (direction === 'up' || direction === 'down') {
-      const listItems = getFocusableElements(vList);
-      const idx = listItems.indexOf(currentEl);
-      if (idx !== -1) {
-        if (direction === 'down') {
-          return idx < listItems.length - 1 ? listItems[idx + 1] : null;
-        }
-        if (direction === 'up' && idx > 0) {
-          return listItems[idx - 1];
-        }
-        // When at top item (idx === 0) and pressing Up while holding repeat, stop at top cleanly
-        if (direction === 'up' && isRepeat) {
-          return null;
-        }
-      }
-    }
-
-    // Pressing Right from ANY category row moves directly into the active Movies/Series/Live grid!
-    if (direction === 'right') {
-      const targetGrid = (scopeRoot || document).querySelector('[data-grid-nav="true"]');
-      if (targetGrid) {
-        const gridCards = getFocusableElements(targetGrid);
-        if (gridCards.length > 0) {
-          // Prefer the first visible card in column 0 near the top of the grid viewport
-          const scrollWrap = findScrollableParent(gridCards[0]);
-          const viewTop = scrollWrap ? scrollWrap.getBoundingClientRect().top : 0;
-          const viewBottom = scrollWrap ? scrollWrap.getBoundingClientRect().bottom : window.innerHeight;
-          for (let g = 0; g < gridCards.length; g += 1) {
-            const r = gridCards[g].getBoundingClientRect();
-            if (r.bottom > viewTop + 20 && r.top < viewBottom - 20) {
-              return gridCards[g];
-            }
+  // FAST PATH 1: Inside vertical sidebar lists ([data-vertical-list="true"])
+  if (currentEl) {
+    const vList = findVerticalListAncestor(currentEl);
+    if (vList) {
+      if (direction === 'up' || direction === 'down') {
+        const listItems = getDirectGridCards(vList);
+        const idx = listItems.indexOf(currentEl);
+        if (idx !== -1) {
+          if (direction === 'down') {
+            return idx < listItems.length - 1 ? listItems[idx + 1] : null;
           }
-          return gridCards[0];
-        }
-      }
-    }
-  }
-
-  // Exact 2D column-aligned stepping inside Movies/Series/Live poster grids
-  const grid = findGridNavAncestor(currentEl);
-  if (grid) {
-    const cards = getFocusableElements(grid);
-    const idx = cards.indexOf(currentEl);
-    if (idx !== -1) {
-      const cols = detectGridColumns(cards);
-      const col = idx % cols;
-
-      if (direction === 'down') {
-        if (idx + cols < cards.length) return cards[idx + cols];
-        // If there is a partial last row below current row, jump to its last item
-        const curRow = Math.floor(idx / cols);
-        const lastRow = Math.floor((cards.length - 1) / cols);
-        if (curRow < lastRow) return cards[cards.length - 1];
-        return null;
-      }
-
-      if (direction === 'up') {
-        if (idx - cols >= 0) return cards[idx - cols];
-        // On top row (row 0): stay cleanly inside the poster grid while scrolling up (or on left/center columns)
-        // Only allow a deliberate single non-repeat Up tap on the rightmost 2 columns to reach Search / Sort
-        if (isRepeat || col < Math.max(1, cols - 2)) {
-          return null;
+          if (direction === 'up' && idx > 0) {
+            return listItems[idx - 1];
+          }
+          if (direction === 'up' && isRepeat) {
+            return null;
+          }
         }
       }
 
       if (direction === 'right') {
-        if (col < cols - 1 && idx + 1 < cards.length) return cards[idx + 1];
-        return null;
-      }
-
-      if (direction === 'left') {
-        if (col > 0) return cards[idx - 1];
-        // At column 0: move cleanly back to the currently selected category in the sidebar!
-        const sidebarList = (scopeRoot || document).querySelector('[data-vertical-list="true"]');
-        if (sidebarList) {
-          const activeCat = sidebarList.querySelector('.smarters-cat-row.active[data-focusable="true"]');
-          if (activeCat && isElementVisible(activeCat)) {
-            return activeCat;
+        const targetGrid = (scopeRoot || document).querySelector('[data-grid-nav="true"]');
+        if (targetGrid) {
+          const gridCards = getDirectGridCards(targetGrid);
+          if (gridCards.length > 0) {
+            const scrollWrap = findScrollableParent(gridCards[0]);
+            const viewTop = scrollWrap ? scrollWrap.getBoundingClientRect().top : 0;
+            const viewBottom = scrollWrap ? scrollWrap.getBoundingClientRect().bottom : window.innerHeight;
+            for (let g = 0; g < gridCards.length; g += 1) {
+              const r = gridCards[g].getBoundingClientRect();
+              if (r.bottom > viewTop + 20 && r.top < viewBottom - 20) {
+                return gridCards[g];
+              }
+            }
+            return gridCards[0];
           }
-          const sidebarItems = getFocusableElements(sidebarList);
-          if (sidebarItems.length > 0) return sidebarItems[0];
         }
       }
     }
+
+    // FAST PATH 2: Exact 2D column-aligned stepping inside Movies/Series/Live poster grids
+    const grid = findGridNavAncestor(currentEl);
+    if (grid) {
+      const cards = getDirectGridCards(grid);
+      const idx = cards.indexOf(currentEl);
+      if (idx !== -1) {
+        const cols = detectGridColumns(cards);
+        const col = idx % cols;
+
+        if (direction === 'down') {
+          if (idx + cols < cards.length) return cards[idx + cols];
+          const curRow = Math.floor(idx / cols);
+          const lastRow = Math.floor((cards.length - 1) / cols);
+          if (curRow < lastRow) return cards[cards.length - 1];
+          return null;
+        }
+
+        if (direction === 'up') {
+          if (idx - cols >= 0) return cards[idx - cols];
+          if (isRepeat || col < Math.max(1, cols - 2)) {
+            return null;
+          }
+        }
+
+        if (direction === 'right') {
+          if (col < cols - 1 && idx + 1 < cards.length) return cards[idx + 1];
+          return null;
+        }
+
+        if (direction === 'left') {
+          if (col > 0) return cards[idx - 1];
+          const sidebarList = (scopeRoot || document).querySelector('[data-vertical-list="true"]');
+          if (sidebarList) {
+            const activeCat = sidebarList.querySelector('.smarters-cat-row.active[data-focusable="true"]');
+            if (activeCat && isElementVisible(activeCat)) {
+              return activeCat;
+            }
+            const sidebarItems = getDirectGridCards(sidebarList);
+            if (sidebarItems.length > 0) return sidebarItems[0];
+          }
+        }
+      }
+    }
+  }
+
+  const candidates = getFocusableElements(scopeRoot);
+  if (candidates.length === 0) return null;
+  if (!currentEl || candidates.indexOf(currentEl) === -1) {
+    return candidates[0];
   }
 
   const curRect = currentEl.getBoundingClientRect();
