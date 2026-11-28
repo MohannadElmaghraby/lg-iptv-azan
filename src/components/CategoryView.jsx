@@ -360,6 +360,18 @@ export default function CategoryView({
             data-vertical-list="true"
             onScroll={handleCatListScroll}
           >
+            <button
+              type="button"
+              data-focusable="true"
+              className={'smarters-cat-row' + (selectedMenu === 'ALL' ? ' active' : '')}
+              onClick={function () { handleSelectMenu('ALL'); }}
+            >
+              <span className="smarters-cat-label">
+                <span className="smarters-cat-text">ALL CONTENT</span>
+              </span>
+              <span className="smarters-cat-count">{(items || []).length.toLocaleString()}</span>
+            </button>
+
             {categoryType !== 'live' && (
               <button
                 type="button"
@@ -377,30 +389,6 @@ export default function CategoryView({
             <button
               type="button"
               data-focusable="true"
-              className={'smarters-cat-row' + (selectedMenu === 'RECENT' ? ' active' : '')}
-              onClick={function () { handleSelectMenu('RECENT'); }}
-            >
-              <span className="smarters-cat-label">
-                <span className="smarters-cat-text">RECENTLY ADDED</span>
-              </span>
-              <span className="smarters-cat-count">{recentlyAddedCount}</span>
-            </button>
-
-            <button
-              type="button"
-              data-focusable="true"
-              className={'smarters-cat-row' + (selectedMenu === 'ALL' ? ' active' : '')}
-              onClick={function () { handleSelectMenu('ALL'); }}
-            >
-              <span className="smarters-cat-label">
-                <span className="smarters-cat-text">ALL CONTENT</span>
-              </span>
-              <span className="smarters-cat-count">{(items || []).length.toLocaleString()}</span>
-            </button>
-
-            <button
-              type="button"
-              data-focusable="true"
               className={'smarters-cat-row' + (selectedMenu === 'FAVORITES' ? ' active' : '')}
               onClick={function () { handleSelectMenu('FAVORITES'); }}
             >
@@ -409,6 +397,18 @@ export default function CategoryView({
                 <span className="smarters-cat-text">FAVORITES</span>
               </span>
               <span className="smarters-cat-count">{categoryFavorites.length}</span>
+            </button>
+
+            <button
+              type="button"
+              data-focusable="true"
+              className={'smarters-cat-row' + (selectedMenu === 'RECENT' ? ' active' : '')}
+              onClick={function () { handleSelectMenu('RECENT'); }}
+            >
+              <span className="smarters-cat-label">
+                <span className="smarters-cat-text">RECENTLY ADDED</span>
+              </span>
+              <span className="smarters-cat-count">{recentlyAddedCount}</span>
             </button>
 
             {visibleGroups.map(function (grp, grpIdx) {
