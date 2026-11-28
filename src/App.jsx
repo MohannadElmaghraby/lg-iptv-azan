@@ -77,6 +77,7 @@ export default function App() {
   // Playback & Full-Page Details / Modals
   const [playingItem, setPlayingItem] = useState(null);
   const [playingStartSec, setPlayingStartSec] = useState(0);
+  const [playingEpisodeQueue, setPlayingEpisodeQueue] = useState([]);
   const [activeLesson, setActiveLesson] = useState(null);
   const [activeGame, setActiveGame] = useState(null);
   const [detailsItem, setDetailsItem] = useState(null);
@@ -365,7 +366,10 @@ export default function App() {
     setWatchProgress(clearAllWatchProgress());
   }, []);
 
-  const startPlayback = useCallback(function (item, startSec) {
+  const startPlayback = useCallback(function (item, startSec, episodeQueue) {
+    if (Array.isArray(episodeQueue)) {
+      setPlayingEpisodeQueue(episodeQueue);
+    }
     setPlayingStartSec(startSec || 0);
     setPlayingItem(item);
   }, []);
@@ -679,19 +683,27 @@ export default function App() {
           watchProgress={watchProgress}
           isFavorite={favorites.some(function (f) { return f.id === detailsItem.id; })}
           onToggleFavorite={handleToggleFavorite}
-          onPlayDirect={function (playable, startSec) {
-            startPlayback(playable, startSec || 0);
+          onPlayDirect={function (playable, startSec, episodeQueue) {
+            startPlayback(playable, startSec || 0, episodeQueue || []);
           }}
-          onSelectEpisode={function (ep, savedProg) {
+          onSelectEpisode={function (ep, savedProg, episodeQueue) {
+            if (Array.isArray(episodeQueue)) {
+              setPlayingEpisodeQueue(episodeQueue);
+            }
             if (savedProg) {
               setResumePromptEntry(Object.assign({}, savedProg, {
                 url: ep.url || savedProg.url,
                 title: ep.title || savedProg.title,
                 logo: ep.logo || savedProg.logo,
                 group: ep.group || savedProg.group,
+                season: ep.season || savedProg.season,
+                episode: ep.episode || savedProg.episode,
+                episodeId: ep.episodeId || savedProg.episodeId,
+                seriesId: ep.seriesId || savedProg.seriesId,
+                _episodeQueue: episodeQueue || [],
               }));
             } else {
-              startPlayback(ep, 0);
+              startPlayback(ep, 0, episodeQueue || []);
             }
           }}
           onBack={function () { setDetailsItem(null); }}
@@ -704,6 +716,7 @@ export default function App() {
           item={playingItem}
           startSeconds={playingStartSec}
           liveChannels={catalog.live}
+          episodeQueue={playingEpisodeQueue}
           xtreamCreds={sourceConfig && sourceConfig.xtream}
           isFavorite={favorites.some(function (f) { return f.id === playingItem.id; })}
           externalPauseReason={externalPauseReason}
@@ -713,10 +726,17 @@ export default function App() {
             setPlayingStartSec(0);
             setPlayingItem(ch);
           }}
+          onSwitchEpisode={function (ep) {
+            setPlayingStartSec(0);
+            setPlayingItem(ep);
+          }}
           onTriggerTestAzan={function () {
             triggerAzan(nextPrayerInfo && nextPrayerInfo.prayer);
           }}
-          onClose={function () { setPlayingItem(null); }}
+          onClose={function () {
+            setPlayingItem(null);
+            setPlayingEpisodeQueue([]);
+          }}
         />
       )}
 
@@ -749,11 +769,11 @@ export default function App() {
         entry={resumePromptEntry}
         onResume={function (entry) {
           setResumePromptEntry(null);
-          startPlayback(entry, entry.currentTime || 0);
+          startPlayback(entry, entry.currentTime || 0, entry._episodeQueue);
         }}
         onStartOver={function (entry) {
           setResumePromptEntry(null);
-          startPlayback(entry, 0);
+          startPlayback(entry, 0, entry._episodeQueue);
         }}
         onClose={function () { setResumePromptEntry(null); }}
       />

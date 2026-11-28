@@ -319,43 +319,58 @@ export default function DetailsView({
     });
   };
 
+  // Ordered full-series episode queue across all seasons for Prev Episode / Next Episode in VideoPlayer
+  const allPlayableEpisodes = [];
+  if (isSeries) {
+    for (let s = 0; s < seasonKeys.length; s += 1) {
+      const eps = effectiveEpisodesBySeason[seasonKeys[s]] || [];
+      for (let e = 0; e < eps.length; e += 1) {
+        allPlayableEpisodes.push(buildPlayableEpisode(eps[e]));
+      }
+    }
+  }
+
   const handlePrimaryPlay = function () {
+    const queue = isSeries ? allPlayableEpisodes : [];
     if (savedProgress) {
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
           url: savedProgress.url || item.url,
           logo: savedProgress.logo || posterUrl || item.logo,
         }),
-        savedProgress.currentTime || 0
+        savedProgress.currentTime || 0,
+        queue
       );
       return;
     }
     if (isSeries) {
       if (firstEpisode) {
-        onPlayDirect(buildPlayableEpisode(firstEpisode), 0);
+        onPlayDirect(buildPlayableEpisode(firstEpisode), 0, queue);
       } else if (item.url) {
-        onPlayDirect(item, 0);
+        onPlayDirect(item, 0, queue);
       }
     } else {
-      onPlayDirect(item, 0);
+      onPlayDirect(item, 0, []);
     }
   };
 
   const handleStartOver = function () {
+    const queue = isSeries ? allPlayableEpisodes : [];
     if (savedProgress && savedProgress.url) {
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
           url: savedProgress.url,
           logo: savedProgress.logo || posterUrl || item.logo,
         }),
-        0
+        0,
+        queue
       );
       return;
     }
     if (isSeries && firstEpisode) {
-      onPlayDirect(buildPlayableEpisode(firstEpisode), 0);
+      onPlayDirect(buildPlayableEpisode(firstEpisode), 0, queue);
     } else if (item.url) {
-      onPlayDirect(item, 0);
+      onPlayDirect(item, 0, queue);
     }
   };
 
@@ -608,9 +623,9 @@ export default function DetailsView({
                         className="details-episode-row"
                         onClick={function () {
                           if (onSelectEpisode) {
-                            onSelectEpisode(playable, resumable ? epProg : null);
+                            onSelectEpisode(playable, resumable ? epProg : null, allPlayableEpisodes);
                           } else {
-                            onPlayDirect(playable, resumable ? (epProg.currentTime || 0) : 0);
+                            onPlayDirect(playable, resumable ? (epProg.currentTime || 0) : 0, allPlayableEpisodes);
                           }
                         }}
                       >

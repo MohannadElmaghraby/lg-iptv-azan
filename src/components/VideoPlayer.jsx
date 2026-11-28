@@ -18,12 +18,14 @@ export default function VideoPlayer({
   item,
   startSeconds,
   liveChannels,
+  episodeQueue,
   xtreamCreds,
   isFavorite,
   externalPauseReason,
   onToggleFavorite,
   onSaveProgress,
   onSwitchChannel,
+  onSwitchEpisode,
   onTriggerTestAzan,
   onClose,
 }) {
@@ -40,13 +42,15 @@ export default function VideoPlayer({
   const osdNavModeRef = useRef(false);
   const didMouseDownRef = useRef(false);
   const playPauseBtnRef = useRef(null);
+  const nextEpBannerBtnRef = useRef(null);
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
   const initialSeekDoneRef = useRef(false);
 
-  const [osdVisible, setOsdVisible] = useState(true);
+  const [osdVisible, setOsdVisible] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [episodeEnded, setEpisodeEnded] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [aspectIdx, setAspectIdx] = useState(0);
@@ -66,6 +70,28 @@ export default function VideoPlayer({
 
   // Xtream EPG
   const [epgList, setEpgList] = useState([]);
+
+  // Resolve Previous / Next Episode when watching a Series
+  let currentEpIdx = -1;
+  if (item && item.type === 'series' && Array.isArray(episodeQueue) && episodeQueue.length > 1) {
+    for (let i = 0; i < episodeQueue.length; i += 1) {
+      const q = episodeQueue[i];
+      if (
+        (q.id && item.id && q.id === item.id) ||
+        (q.episodeId && item.episodeId && String(q.episodeId) === String(item.episodeId)) ||
+        (q.url && item.url && q.url === item.url) ||
+        (q.season && q.episode && item.season && item.episode &&
+          Number(q.season) === Number(item.season) && Number(q.episode) === Number(item.episode))
+      ) {
+        currentEpIdx = i;
+        break;
+      }
+    }
+  }
+  const prevEpisode = currentEpIdx > 0 ? episodeQueue[currentEpIdx - 1] : null;
+  const nextEpisode = currentEpIdx >= 0 && currentEpIdx < episodeQueue.length - 1
+    ? episodeQueue[currentEpIdx + 1]
+    : null;
 
   const showHudToast = useCallback(function (text) {
     setHudToast(text);
@@ -138,13 +164,14 @@ export default function VideoPlayer({
 
   useEffect(function () {
     osdNavModeRef.current = false;
-    showOsd(false);
+    setOsdVisible(false);
+    setEpisodeEnded(false);
     return function () {
       if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
       stopHoldSeek();
     };
-  }, [item && item.id, showOsd, stopHoldSeek]);
+  }, [item && item.id, stopHoldSeek]);
 
   useEffect(function () {
     let active = true;
@@ -361,11 +388,12 @@ export default function VideoPlayer({
       if (isFinite(video.duration)) setDuration(video.duration);
     };
 
-    const onPlay = function () { setIsPlaying(true); };
+    const onPlay = function () { setIsPlaying(true); setEpisodeEnded(false); };
     const onPause = function () { setIsPlaying(false); };
     const onWaiting = function () { setIsBuffering(true); };
     const onCanPlay = function () { setIsBuffering(false); };
-    const onPlaying = function () { setIsBuffering(false); setIsPlaying(true); };
+    const onPlaying = function () { setIsBuffering(false); setIsPlaying(true); setEpisodeEnded(false); };
+    const onEnded = function () { setIsPlaying(false); setEpisodeEnded(true); };
     const onError = function () {
       setIsBuffering(false);
       if (!hlsRef.current) {
@@ -380,6 +408,7 @@ export default function VideoPlayer({
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('playing', onPlaying);
+    video.addEventListener('ended', onEnded);
     video.addEventListener('error', onError);
     if (video.textTracks && video.textTracks.addEventListener) {
       video.textTracks.addEventListener('addtrack', refreshTracks);
@@ -410,6 +439,7 @@ export default function VideoPlayer({
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('ended', onEnded);
       video.removeEventListener('error', onError);
       if (video.textTracks && video.textTracks.removeEventListener) {
         video.textTracks.removeEventListener('addtrack', refreshTracks);
@@ -483,7 +513,7 @@ export default function VideoPlayer({
     showOsd();
   }, [showOsd, showHudToast]);
 
-  const seekBy = useCallback(function (deltaSeconds) {
+  const seekBy = useCallback(function (deltaSeconds, keepOsdHidden) {
     const video = videoRef.current;
     if (!video) return;
     const canSeek = (item && item.type !== 'live') || (video.seekable && video.seekable.length > 0 && isFinite(video.duration));
@@ -493,19 +523,22 @@ export default function VideoPlayer({
     video.currentTime = next;
     setCurrentTime(next);
     const sign = deltaSeconds > 0 ? '+' : '';
-    showHudToast((deltaSeconds > 0 ? '⏩ ' : '⏪ ') + sign + deltaSeconds + 's  •  ' + formatPlaybackTime(next));
-    showOsd();
+    const durSuffix = isFinite(video.duration) && video.duration > 0 ? (' / ' + formatPlaybackTime(video.duration)) : '';
+    showHudToast((deltaSeconds > 0 ? '» ' : '« ') + sign + deltaSeconds + 's  •  ' + formatPlaybackTime(next) + durSuffix);
+    if (!keepOsdHidden) {
+      showOsd(true);
+    }
   }, [item, showOsd, showHudToast]);
 
   // Long-press / hold accelerating seek (-10s -> -30s -> -60s)
   const startHoldSeek = useCallback(function (direction) {
     stopHoldSeek();
-    seekBy(direction * 10);
+    seekBy(direction * 10, false);
     holdStepCountRef.current = 1;
     holdIntervalRef.current = setInterval(function () {
       holdStepCountRef.current += 1;
       const step = holdStepCountRef.current >= 7 ? 60 : holdStepCountRef.current >= 3 ? 30 : 10;
-      seekBy(direction * step);
+      seekBy(direction * step, false);
     }, 220);
   }, [seekBy, stopHoldSeek]);
 
@@ -515,8 +548,15 @@ export default function VideoPlayer({
     video.currentTime = 0;
     video.play().catch(function () {});
     showHudToast('↺ Started Over');
-    showOsd();
+    showOsd(true);
   };
+
+  const handleJumpEpisode = useCallback(function (targetEp) {
+    if (!targetEp || !onSwitchEpisode) return;
+    setEpisodeEnded(false);
+    hideOsd();
+    onSwitchEpisode(targetEp);
+  }, [onSwitchEpisode, hideOsd]);
 
   const zapChannel = useCallback(function (dir) {
     if (!item || item.type !== 'live' || !Array.isArray(liveChannels) || liveChannels.length < 2) return;
@@ -530,14 +570,14 @@ export default function VideoPlayer({
     if (idx === -1) idx = 0;
     const nextIdx = (idx + dir + liveChannels.length) % liveChannels.length;
     onSwitchChannel(liveChannels[nextIdx]);
-    showOsd();
+    showOsd(false);
   }, [item, liveChannels, onSwitchChannel, showOsd]);
 
   const cycleAspectRatio = function () {
     const nextIdx = (aspectIdx + 1) % ASPECT_MODES.length;
     setAspectIdx(nextIdx);
     showHudToast('Aspect Ratio: ' + ASPECT_MODES[nextIdx].label);
-    showOsd();
+    showOsd(true);
   };
 
   const cycleSubtitles = function () {
@@ -550,7 +590,7 @@ export default function VideoPlayer({
       setSelectedSubtitle(nextSub);
       showHudToast('Subtitles: ' + subtitleTracks[nextSub].label);
     }
-    showOsd();
+    showOsd(true);
   };
 
   const handleSelectQuality = function (idx) {
@@ -559,7 +599,7 @@ export default function VideoPlayer({
       hlsRef.current.currentLevel = idx;
     }
     setOpenDrawer(null);
-    showOsd();
+    showOsd(true);
   };
 
   const handleSelectAudio = function (idx) {
@@ -572,21 +612,25 @@ export default function VideoPlayer({
       }
     }
     setOpenDrawer(null);
-    showOsd();
+    showOsd(true);
   };
 
-  // Player media keys + Back hides OSD first + OK pauses/plays + Left/Right +/-10s & continuous long-press seek
+  // Player media keys:
+  // - Right/Left arrows: seek +10s/-10s (+ hold fast seek) WITHOUT showing player buttons unless navigating OSD
+  // - Up/Down arrows: open player controls (OSD) so you can access Aspect, CC, Audio, Prev/Next Episode, etc.
+  // - OK: pause/play directly (unless navigating another OSD button)
+  // - Back: close drawer -> hide OSD -> exit video
   useEffect(function () {
     const startArrowKeySeek = function (dir) {
       stopKeyHoldSeek();
       keyHoldDirRef.current = dir;
       keyHoldStepsRef.current = 1;
-      seekBy(dir * 10);
+      seekBy(dir * 10, true);
       keyHoldTimeoutRef.current = setTimeout(function () {
         keyHoldIntervalRef.current = setInterval(function () {
           keyHoldStepsRef.current += 1;
           const step = keyHoldStepsRef.current >= 7 ? 60 : keyHoldStepsRef.current >= 3 ? 30 : 10;
-          seekBy(dir * step);
+          seekBy(dir * step, true);
         }, 240);
       }, 360);
     };
@@ -624,7 +668,6 @@ export default function VideoPlayer({
         e.stopPropagation();
         if (videoRef.current) videoRef.current.play().catch(function () {});
         showHudToast('▶ Playing');
-        showOsd(false);
         return;
       }
       if (code === WEBOS_KEYS.PAUSE) {
@@ -632,7 +675,6 @@ export default function VideoPlayer({
         e.stopPropagation();
         if (videoRef.current) videoRef.current.pause();
         showHudToast('⏸ Paused');
-        showOsd(false);
         return;
       }
       if (code === WEBOS_KEYS.MEDIA_PLAY_PAUSE || code === WEBOS_KEYS.SPACE) {
@@ -642,8 +684,15 @@ export default function VideoPlayer({
         return;
       }
 
-      // 3. Middle OK / Enter button: pause/play video directly unless user navigated to another OSD button
+      // 3. Middle OK / Enter button: if episode ended and Up Next banner is visible, start next episode;
+      // otherwise pause/play directly unless navigating another OSD button
       if (code === WEBOS_KEYS.OK) {
+        if (episodeEnded && nextEpisode && !osdVisible) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleJumpEpisode(nextEpisode);
+          return;
+        }
         const osdEl = document.querySelector('.player-osd');
         const active = document.activeElement;
         const onOtherOsdButton =
@@ -665,7 +714,7 @@ export default function VideoPlayer({
         return;
       }
 
-      // 4. Rewind / Fast-Forward dedicated keys (always seek + long press keeps moving)
+      // 4. Rewind / Fast-Forward dedicated keys (always seek silently + long press keeps moving)
       if (code === WEBOS_KEYS.REWIND || code === WEBOS_KEYS.FAST_FORWARD) {
         e.preventDefault();
         e.stopPropagation();
@@ -675,22 +724,24 @@ export default function VideoPlayer({
         return;
       }
 
-      // 5. Left / Right arrows: -10s / +10s & continuous long-press seek unless navigating OSD buttons
+      // 5. Left / Right arrows: immediately seek -10s / +10s (NO player buttons pop-up!) unless navigating OSD buttons
       if (code === WEBOS_KEYS.LEFT || code === WEBOS_KEYS.RIGHT) {
         const inButtonNav = osdVisible && osdNavModeRef.current;
-        if (!inButtonNav && item && item.type !== 'live') {
+        if (!inButtonNav) {
           e.preventDefault();
           e.stopPropagation();
-          const dir = code === WEBOS_KEYS.RIGHT ? 1 : -1;
-          if (e.repeat && keyHoldDirRef.current === dir) return;
-          startArrowKeySeek(dir);
+          if (item && item.type !== 'live') {
+            const dir = code === WEBOS_KEYS.RIGHT ? 1 : -1;
+            if (e.repeat && keyHoldDirRef.current === dir) return;
+            startArrowKeySeek(dir);
+          }
           return;
         }
         showOsd(true);
         return;
       }
 
-      // 6. Channel Up / Down
+      // 6. Channel Up / Down dedicated remote keys
       if (code === WEBOS_KEYS.CH_UP || code === WEBOS_KEYS.PAGE_UP) {
         e.preventDefault();
         e.stopPropagation();
@@ -704,14 +755,8 @@ export default function VideoPlayer({
         return;
       }
 
-      // 7. Up / Down arrows: zap on Live TV when OSD hidden, or enter OSD button navigation mode
+      // 7. Up / Down arrows: open player controls (OSD) and enter button navigation mode
       if (code === WEBOS_KEYS.UP || code === WEBOS_KEYS.DOWN) {
-        if (!osdVisible && item && item.type === 'live') {
-          e.preventDefault();
-          e.stopPropagation();
-          zapChannel(code === WEBOS_KEYS.UP ? -1 : 1);
-          return;
-        }
         if (!osdVisible || !osdNavModeRef.current) {
           e.preventDefault();
           e.stopPropagation();
@@ -721,8 +766,6 @@ export default function VideoPlayer({
         showOsd(true);
         return;
       }
-
-      showOsd(false);
     };
 
     const onKeyUp = function (e) {
@@ -750,6 +793,8 @@ export default function VideoPlayer({
     externalPauseReason,
     osdVisible,
     openDrawer,
+    episodeEnded,
+    nextEpisode,
     item,
     showOsd,
     hideOsd,
@@ -758,6 +803,7 @@ export default function VideoPlayer({
     seekBy,
     stopKeyHoldSeek,
     zapChannel,
+    handleJumpEpisode,
     onClose,
   ]);
 
@@ -772,7 +818,7 @@ export default function VideoPlayer({
     video.currentTime = next;
     setCurrentTime(next);
     showHudToast('Seek: ' + formatPlaybackTime(next));
-    showOsd(false);
+    showOsd(true);
   };
 
   const handleStageClick = function (e) {
@@ -834,26 +880,85 @@ export default function VideoPlayer({
         </div>
       )}
 
-      {/* Center Action / Seek / Aspect Toast HUD */}
+      {/* Compact Seek / Action / Aspect Toast HUD (never pops up full buttons during Left/Right seek!) */}
       {hudToast && (
         <div
+          className="player-hud-toast"
           style={{
             position: 'absolute',
-            top: '16%',
+            top: '12%',
             left: '50%',
             transform: 'translateX(-50%)',
+            minWidth: 260,
             padding: '12px 28px',
-            borderRadius: 999,
+            borderRadius: 18,
             backgroundColor: 'rgba(5, 8, 16, 0.92)',
             border: '2px solid #22d3ee',
             fontSize: 24,
             fontWeight: 800,
             color: '#f8fafc',
+            textAlign: 'center',
             zIndex: 24,
             pointerEvents: 'none',
           }}
         >
-          {hudToast}
+          <div>{hudToast}</div>
+          {!osdVisible && item.type !== 'live' && duration > 0 && (
+            <div
+              style={{
+                width: '100%',
+                height: 6,
+                marginTop: 10,
+                borderRadius: 999,
+                backgroundColor: 'rgba(255, 255, 255, 0.2)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: progressPct + '%',
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #06b6d4 0%, #38bdf8 100%)',
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Up Next Episode Card when a Series Episode Finishes */}
+      {episodeEnded && nextEpisode && !errorMsg && (
+        <div
+          style={{
+            position: 'absolute',
+            right: 48,
+            bottom: osdVisible ? 175 : 54,
+            padding: '20px 26px',
+            borderRadius: 18,
+            backgroundColor: 'rgba(8, 14, 26, 0.96)',
+            border: '2px solid #22d3ee',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.75)',
+            zIndex: 26,
+            maxWidth: 460,
+          }}
+          onClick={function (e) { e.stopPropagation(); }}
+        >
+          <div style={{ fontSize: 14, fontWeight: 800, color: '#38bdf8', textTransform: 'uppercase', marginBottom: 6 }}>
+            Up Next Episode
+          </div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: '#ffffff', marginBottom: 14 }} dir="auto">
+            {nextEpisode.title}
+          </div>
+          <button
+            ref={nextEpBannerBtnRef}
+            type="button"
+            data-focusable="true"
+            className="tv-btn primary"
+            style={{ width: '100%', marginRight: 0, marginBottom: 0 }}
+            onClick={function () { handleJumpEpisode(nextEpisode); }}
+          >
+            ▶ Play Next Episode (OK)
+          </button>
         </div>
       )}
 
@@ -1140,7 +1245,7 @@ export default function VideoPlayer({
                 <span style={{ fontSize: 16, color: '#cbd5e1' }} dir="auto">
                   {epgList.length > 0
                     ? 'Now: ' + epgList[0].title + (epgList[1] ? '   |   Next: ' + epgList[1].title : '')
-                    : 'Use CH ▲/▼ or Up/Down arrows to switch channels'}
+                    : 'Use CH ▲/▼ to switch channels • ▲/▼ for Player Controls'}
                 </span>
               </div>
             )}
@@ -1148,11 +1253,27 @@ export default function VideoPlayer({
             <div className="smarters-bottom-controls">
               <div className="smarters-bottom-side">
                 <div style={{ fontSize: 14, color: '#94a3b8' }}>
-                  OK: Pause/Play • ◀ / ▶: ±10s (Hold: Fast) • Back: Hide / Exit
+                  OK: Pause • ◀ / ▶: ±10s (Hold: Fast) • ▲ / ▼: Controls • Back: Hide / Exit
                 </div>
               </div>
 
               <div className="smarters-transport-group">
+                {prevEpisode && (
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    className="smarters-transport-btn"
+                    onClick={function () { handleJumpEpisode(prevEpisode); }}
+                    title={'Previous Episode: ' + prevEpisode.title}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" style={{ marginRight: 6, verticalAlign: 'middle' }} aria-hidden="true">
+                      <rect x="4" y="5" width="3" height="14" fill="currentColor" />
+                      <polygon points="20,5 9,12 20,19" fill="currentColor" />
+                    </svg>
+                    Prev Ep
+                  </button>
+                )}
+
                 {item.type === 'live' && liveChannels && liveChannels.length > 1 ? (
                   <button
                     type="button"
@@ -1186,12 +1307,12 @@ export default function VideoPlayer({
                         didMouseDownRef.current = false;
                         return;
                       }
-                      seekBy(-10);
+                      seekBy(-10, false);
                     }}
                     onKeyDown={function (e) {
                       if ((e.keyCode || e.which) === WEBOS_KEYS.OK) {
                         e.preventDefault();
-                        seekBy(e.repeat ? -30 : -10);
+                        seekBy(e.repeat ? -30 : -10, false);
                       }
                     }}
                     title="Rewind 10 seconds"
@@ -1258,12 +1379,12 @@ export default function VideoPlayer({
                         didMouseDownRef.current = false;
                         return;
                       }
-                      seekBy(10);
+                      seekBy(10, false);
                     }}
                     onKeyDown={function (e) {
                       if ((e.keyCode || e.which) === WEBOS_KEYS.OK) {
                         e.preventDefault();
-                        seekBy(e.repeat ? 30 : 10);
+                        seekBy(e.repeat ? 30 : 10, false);
                       }
                     }}
                     title="Forward 10 seconds"
@@ -1272,6 +1393,22 @@ export default function VideoPlayer({
                     <svg width="18" height="18" viewBox="0 0 24 24" style={{ marginLeft: 6, verticalAlign: 'middle' }} aria-hidden="true">
                       <polygon points="2,5 11,12 2,19" fill="currentColor" />
                       <polygon points="13,5 22,12 13,19" fill="currentColor" />
+                    </svg>
+                  </button>
+                )}
+
+                {nextEpisode && (
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    className="smarters-transport-btn"
+                    onClick={function () { handleJumpEpisode(nextEpisode); }}
+                    title={'Next Episode: ' + nextEpisode.title}
+                  >
+                    Next Ep
+                    <svg width="18" height="18" viewBox="0 0 24 24" style={{ marginLeft: 6, verticalAlign: 'middle' }} aria-hidden="true">
+                      <polygon points="4,5 15,12 4,19" fill="currentColor" />
+                      <rect x="17" y="5" width="3" height="14" fill="currentColor" />
                     </svg>
                   </button>
                 )}
