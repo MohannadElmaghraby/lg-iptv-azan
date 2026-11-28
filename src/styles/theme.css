@@ -937,22 +937,31 @@ select {
   text-align: center;
 }
 
-/* Entry Screen Category Hub (No left sidebar clutter) */
+/* Entry Screen Big 3-Column Category Hub (3 x 2, fits 1920x1080 with zero scroll) */
+.hub-hero-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 18px 26px;
+  margin-bottom: 22px;
+}
+
 .hub-tiles-row {
   display: flex;
   flex-wrap: wrap;
-  margin-right: -18px;
+  margin-right: -24px;
 }
 
 .hub-tile {
-  width: 344px;
-  min-height: 228px;
-  margin-right: 18px;
-  margin-bottom: 18px;
-  padding: 28px 24px;
-  border-radius: 20px;
-  border: 2px solid var(--border-subtle);
-  background: linear-gradient(180deg, #101520 0%, #090c12 100%);
+  width: calc(33.333% - 24px);
+  min-height: 332px;
+  margin-right: 24px;
+  margin-bottom: 24px;
+  padding: 36px 34px;
+  border-radius: 24px;
+  border: 3px solid var(--border-subtle);
+  background: linear-gradient(180deg, #111827 0%, #090d16 100%);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -961,28 +970,124 @@ select {
   justify-content: center;
 }
 
+.hub-tile:focus,
+.hub-tile:hover {
+  border-color: #22d3ee;
+  background: linear-gradient(180deg, #162238 0%, #0b1322 100%);
+  box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.35), 0 18px 42px rgba(0, 0, 0, 0.72);
+  outline: none;
+}
+
 .hub-tile-icon {
-  font-size: 48px;
-  margin-bottom: 14px;
+  font-size: 60px;
+  margin-bottom: 20px;
 }
 
 .hub-tile-title {
-  font-size: 26px;
-  font-weight: 800;
+  font-size: 34px;
+  font-weight: 900;
   color: var(--text-primary);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+  letter-spacing: -0.01em;
 }
 
 .hub-tile-ar {
-  font-size: 20px;
-  font-weight: 700;
-  margin-bottom: 10px;
+  font-size: 25px;
+  font-weight: 800;
+  margin-bottom: 14px;
 }
 
 .hub-tile-meta {
-  font-size: 15px;
+  font-size: 18px;
   color: var(--text-secondary);
-  font-weight: 600;
+  font-weight: 700;
+}
+
+/* Exit App Confirmation Modal & Double-Back Toast */
+.exit-modal-card {
+  width: 640px;
+  max-width: 90vw;
+  background: linear-gradient(180deg, #101726 0%, #070b14 100%);
+  border: 2px solid rgba(56, 189, 248, 0.45);
+  border-radius: 24px;
+  padding: 38px 40px;
+  text-align: center;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.88);
+}
+
+.exit-modal-title {
+  font-size: 34px;
+  font-weight: 900;
+  color: #ffffff;
+  margin: 0 0 10px 0;
+}
+
+.exit-modal-sub {
+  font-size: 20px;
+  color: #94a3b8;
+  margin: 0 0 32px 0;
+}
+
+.exit-modal-actions {
+  display: flex;
+  justify-content: center;
+}
+
+.exit-btn-confirm,
+.exit-btn-cancel {
+  min-width: 220px;
+  height: 66px;
+  padding: 0 28px;
+  border-radius: 16px;
+  font-size: 22px;
+  font-weight: 800;
+  cursor: pointer;
+  border: 3px solid transparent;
+}
+
+.exit-btn-confirm {
+  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+  color: #ffffff;
+  margin-right: 20px;
+}
+
+.exit-btn-cancel {
+  background-color: #1e293b;
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #f8fafc;
+}
+
+.exit-btn-confirm:focus,
+.exit-btn-confirm:hover {
+  border-color: #fef08a;
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.4);
+  outline: none;
+}
+
+.exit-btn-cancel:focus,
+.exit-btn-cancel:hover {
+  border-color: #22d3ee;
+  background-color: #26354d;
+  box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.35);
+  outline: none;
+}
+
+.exit-hint-toast {
+  position: fixed;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 14px 30px;
+  border-radius: 999px;
+  background-color: rgba(8, 14, 26, 0.96);
+  border: 2px solid #22d3ee;
+  color: #f8fafc;
+  font-size: 21px;
+  font-weight: 800;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.8);
+  z-index: 230;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 /* Dedicated Category Workspace (Left IPTV Categories Sidebar + Main Auto-Search Grid) */

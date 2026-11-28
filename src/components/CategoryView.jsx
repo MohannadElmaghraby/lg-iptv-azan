@@ -185,6 +185,28 @@ const CategoryView = React.memo(function CategoryView({
     };
   }, [categoryType, resetGridBuffer]);
 
+  // Auto-highlight the first content card immediately when entering Movies or Series
+  useEffect(function () {
+    if (isPreparing) return undefined;
+    const focusInitialContent = function () {
+      const hasOverlay = document.querySelector(
+        '[data-modal-scope="details-page"], [data-modal-scope="player"], [data-modal-scope="azan-overlay"], [data-modal-scope="kids-lock"]'
+      );
+      if (hasOverlay) return;
+      const workspace = document.querySelector('.smarters-workspace');
+      const active = document.activeElement;
+      if (active && active !== document.body && workspace && workspace.contains(active)) return;
+      const target =
+        (workspace && workspace.querySelector('.smarters-poster-card, .media-card')) ||
+        (workspace && workspace.querySelector('.smarters-cat-item'));
+      if (target) {
+        try { target.focus(); } catch (e) { /* ignore */ }
+      }
+    };
+    const t = setTimeout(focusInitialContent, 30);
+    return function () { clearTimeout(t); };
+  }, [isPreparing, categoryType]);
+
   // Fast 100ms debounced instant auto-search while typing
   useEffect(function () {
     const t = setTimeout(function () {

@@ -305,6 +305,24 @@ const LiveTvView = React.memo(function LiveTvView({
     };
   }, []);
 
+  // Auto-highlight the first Live TV channel row immediately when opening Live TV
+  useEffect(function () {
+    if (!ready) return undefined;
+    const focusInitialChannel = function () {
+      const workspace = document.querySelector('.live-workspace');
+      const active = document.activeElement;
+      if (active && active !== document.body && workspace && workspace.contains(active)) return;
+      const target =
+        (workspace && workspace.querySelector('.live-channel-row')) ||
+        (workspace && workspace.querySelector('.live-cat-item'));
+      if (target) {
+        try { target.focus(); } catch (e) { /* ignore */ }
+      }
+    };
+    const t = setTimeout(focusInitialChannel, 30);
+    return function () { clearTimeout(t); };
+  }, [ready]);
+
   // Category search one-click focus
   useEffect(function () {
     if (!catSearchEditing) return undefined;

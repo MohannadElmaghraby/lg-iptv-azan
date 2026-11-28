@@ -87,6 +87,10 @@ export default function App() {
   const [detailsItem, setDetailsItem] = useState(null);
   const [resumePromptEntry, setResumePromptEntry] = useState(null);
   const [seriesModalItem, setSeriesModalItem] = useState(null);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [exitHintToast, setExitHintToast] = useState(false);
+  const lastHomeBackAtRef = useRef(0);
+  const exitHintTimerRef = useRef(null);
   const [favToast, setFavToast] = useState('');
   const favToastTimerRef = useRef(null);
 
@@ -421,12 +425,32 @@ export default function App() {
     triggerAzan(info && info.prayer);
   }, [azanSettings, triggerAzan]);
 
+  const handleConfirmExitApp = useCallback(function () {
+    setShowExitConfirm(false);
+    try {
+      if (window.webOS && typeof window.webOS.platformBack === 'function') {
+        window.webOS.platformBack();
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      window.close();
+    } catch (e) { /* ignore */ }
+  }, []);
+
+  useEffect(function () {
+    return function () {
+      if (exitHintTimerRef.current) clearTimeout(exitHintTimerRef.current);
+      if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+    };
+  }, []);
+
   // Global LG webOS 4.0 D-pad Spatial Navigation & Back key handler
   useEffect(function () {
     const getScopeRoot = function () {
       const selectors = [
         '[data-modal-scope="azan-overlay"]',
         '[data-modal-scope="kids-lock"]',
+        '[data-modal-scope="exit-modal"]',
         '[data-modal-scope="resume-modal"]',
         '[data-modal-scope="player"]',
         '[data-modal-scope="live-fullscreen"]',
@@ -458,6 +482,11 @@ export default function App() {
           e.preventDefault();
           return;
         }
+        if (showExitConfirm) {
+          e.preventDefault();
+          setShowExitConfirm(false);
+          return;
+        }
         if (resumePromptEntry) {
           e.preventDefault();
           setResumePromptEntry(null);
@@ -476,6 +505,24 @@ export default function App() {
         if (!playingItem && !activeLesson && !activeGame && activeTab !== 'home') {
           e.preventDefault();
           setActiveTab('home');
+          return;
+        }
+        if (!playingItem && !activeLesson && !activeGame && activeTab === 'home') {
+          e.preventDefault();
+          const nowMs = Date.now();
+          if (nowMs - lastHomeBackAtRef.current <= 2500) {
+            lastHomeBackAtRef.current = 0;
+            setExitHintToast(false);
+            if (exitHintTimerRef.current) clearTimeout(exitHintTimerRef.current);
+            setShowExitConfirm(true);
+          } else {
+            lastHomeBackAtRef.current = nowMs;
+            setExitHintToast(true);
+            if (exitHintTimerRef.current) clearTimeout(exitHintTimerRef.current);
+            exitHintTimerRef.current = setTimeout(function () {
+              setExitHintToast(false);
+            }, 2500);
+          }
           return;
         }
       }
@@ -517,26 +564,40 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return function () { window.removeEventListener('keydown', onKeyDown); };
-  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
+  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
 
   useEffect(function () {
     if (playingItem) return;
     const scope =
       document.querySelector('[data-modal-scope="azan-overlay"]') ||
       document.querySelector('[data-modal-scope="kids-lock"]') ||
+      document.querySelector('[data-modal-scope="exit-modal"]') ||
       document.querySelector('[data-modal-scope="resume-modal"]') ||
       document.querySelector('[data-modal-scope="series-modal"]') ||
       document.querySelector('[data-modal-scope="details-page"]');
     if (scope) {
-      const preferred = scope.querySelector('.details-btn-primary');
+      const preferred = scope.querySelector('.exit-btn-confirm, .details-btn-primary');
       if (preferred) {
         focusElement(preferred);
         return;
       }
       const list = getFocusableElements(scope);
       if (list.length > 0) focusElement(list[0]);
+      return;
     }
-  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem, playingItem]);
+
+    // When on Home Screen with no overlays open, auto-highlight the first main content tile (Live TV)
+    if (activeTab === 'home' && !activeLesson && !activeGame) {
+      const active = document.activeElement;
+      const mainContent = document.querySelector('.tv-content');
+      if (!active || active === document.body || !mainContent || !mainContent.contains(active)) {
+        const defaultTile = document.querySelector('[data-home-default="true"]');
+        if (defaultTile) {
+          focusElement(defaultTile);
+        }
+      }
+    }
+  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab]);
 
   const externalPauseReason = activeAzanPrayer
     ? 'azan'
@@ -545,7 +606,7 @@ export default function App() {
       : null;
 
   const activeNavObj = NAV_ITEMS.find(function (n) { return n.id === activeTab; });
-  const pageTitle = activeTab === 'home' ? 'Asyad TV v1.6.2' : (activeNavObj ? activeNavObj.label : 'Asyad TV');
+  const pageTitle = activeTab === 'home' ? 'Asyad TV v1.6.3' : (activeNavObj ? activeNavObj.label : 'Asyad TV');
 
   const sourceLabel = sourceConfig
     ? (sourceConfig.label || 'Playlist Active') + ' (' + catalog.items.length.toLocaleString() + ')'
@@ -857,6 +918,52 @@ export default function App() {
           dir="auto"
         >
           {favToast}
+        </div>
+      )}
+
+      {/* Double-Back Hint Toast on Home Screen */}
+      {exitHintToast && !showExitConfirm && (
+        <div className="exit-hint-toast" role="status" aria-live="polite">
+          Press Back again to exit Asyad TV
+        </div>
+      )}
+
+      {/* Exit App Confirmation Modal (Double-Back on Home Screen) */}
+      {showExitConfirm && (
+        <div
+          className="modal-backdrop"
+          data-modal-scope="exit-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exit-modal-title"
+          style={{ zIndex: 240 }}
+        >
+          <div className="exit-modal-card">
+            <h2 id="exit-modal-title" className="exit-modal-title">
+              Exit Asyad TV?
+            </h2>
+            <p className="exit-modal-sub">
+              Do you want to close the app? • هل تريد الخروج من التطبيق؟
+            </p>
+            <div className="exit-modal-actions">
+              <button
+                type="button"
+                data-focusable="true"
+                className="exit-btn-confirm"
+                onClick={handleConfirmExitApp}
+              >
+                Yes, Exit
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                className="exit-btn-cancel"
+                onClick={function () { setShowExitConfirm(false); }}
+              >
+                No, Stay
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

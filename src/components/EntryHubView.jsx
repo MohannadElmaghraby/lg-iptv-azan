@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import AppIcon from './AppIcon.jsx';
 import { formatCountdown } from '../utils/azan.js';
 
@@ -9,8 +9,25 @@ export default function EntryHubView({
   kidsTimer,
   onNavigate,
 }) {
+  const firstTileRef = useRef(null);
   const prayer = nextPrayerInfo && nextPrayerInfo.prayer;
   const countdown = nextPrayerInfo ? formatCountdown(nextPrayerInfo.remainingMs) : '--:--';
+
+  // Auto-highlight the first main content tile (Live TV) immediately when Home opens
+  useEffect(function () {
+    const focusDefaultTile = function () {
+      const hasModal = document.querySelector(
+        '[data-modal-scope="azan-overlay"], [data-modal-scope="kids-lock"], [data-modal-scope="exit-modal"], [data-modal-scope="resume-modal"], [data-modal-scope="details-page"], [data-modal-scope="player"]'
+      );
+      if (hasModal) return;
+      if (firstTileRef.current) {
+        try { firstTileRef.current.focus(); } catch (e) { /* ignore */ }
+      }
+    };
+    focusDefaultTile();
+    const t = setTimeout(focusDefaultTile, 50);
+    return function () { clearTimeout(t); };
+  }, []);
 
   const mainCategories = [
     {
@@ -53,18 +70,26 @@ export default function EntryHubView({
       accent: '#f0c94d',
       meta: prayer ? prayer.en + ' in ' + countdown : 'Offline Prayer Times',
     },
+    {
+      id: 'favorites',
+      title: 'Favorites',
+      ar: 'المفضلة',
+      iconName: 'star',
+      accent: '#facc15',
+      meta: favorites.length > 0 ? favorites.length.toLocaleString() + ' Saved Items' : 'Hold OK on any item to save',
+    },
   ];
 
   return (
-    <div>
-      {/* Hero Brand Header */}
-      <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', marginBottom: 24 }}>
+    <div className="entry-hub-wrap">
+      {/* Compact Brand Header */}
+      <div className="panel hub-hero-bar">
         <div>
-          <h1 style={{ fontSize: 34, margin: '0 0 6px 0', color: '#f0c94d', fontWeight: 900 }}>
+          <h1 style={{ fontSize: 32, margin: '0 0 4px 0', color: '#f0c94d', fontWeight: 900 }}>
             Asyad TV • <span dir="rtl" style={{ unicodeBidi: 'isolate' }}>أسياد</span> TV
           </h1>
-          <div style={{ fontSize: 17, color: '#98a2b3' }}>
-            Dedicated to <strong style={{ color: '#f5f7fa' }}>Asser &amp; Eyad</strong> (<span dir="rtl">آسر وإياد</span>) — Choose a category to enter
+          <div style={{ fontSize: 16, color: '#98a2b3' }}>
+            Dedicated to <strong style={{ color: '#f5f7fa' }}>Asser &amp; Eyad</strong> (<span dir="rtl">آسر وإياد</span>) — Press Back twice to exit
           </div>
         </div>
 
@@ -82,16 +107,6 @@ export default function EntryHubView({
           <button
             type="button"
             data-focusable="true"
-            className="tv-btn"
-            style={{ marginBottom: 0 }}
-            onClick={function () { onNavigate('favorites'); }}
-          >
-            <AppIcon name="star" size={18} style={{ marginRight: 8 }} />
-            Favorites ({favorites.length})
-          </button>
-          <button
-            type="button"
-            data-focusable="true"
             className="tv-btn primary"
             style={{ marginBottom: 0 }}
             onClick={function () { onNavigate('settings'); }}
@@ -102,21 +117,24 @@ export default function EntryHubView({
         </div>
       </div>
 
-      {/* Main Category Tiles */}
-      <div className="hub-tiles-row">
-        {mainCategories.map(function (cat) {
+      {/* Big 3-Column Category Grid (3 x 2) */}
+      <div className="hub-tiles-row" data-grid-nav="true">
+        {mainCategories.map(function (cat, idx) {
           return (
             <button
               key={cat.id}
+              ref={idx === 0 ? firstTileRef : null}
               type="button"
               data-focusable="true"
+              data-grid-card="true"
+              data-home-default={idx === 0 ? 'true' : undefined}
               data-nav-id={cat.id}
               className="hub-tile"
-              style={{ borderTop: '4px solid ' + cat.accent }}
+              style={{ borderTop: '5px solid ' + cat.accent }}
               onClick={function () { onNavigate(cat.id); }}
             >
               <div className="hub-tile-icon">
-                <AppIcon name={cat.iconName} size={62} color={cat.accent} />
+                <AppIcon name={cat.iconName} size={74} color={cat.accent} />
               </div>
               <div className="hub-tile-title">{cat.title}</div>
               <div className="hub-tile-ar" dir="rtl" style={{ color: cat.accent }}>
