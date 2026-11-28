@@ -513,7 +513,7 @@ export default function VideoPlayer({
     showOsd();
   }, [showOsd, showHudToast]);
 
-  const seekBy = useCallback(function (deltaSeconds, keepOsdHidden) {
+  const seekBy = useCallback(function (deltaSeconds, enterNavMode) {
     const video = videoRef.current;
     if (!video) return;
     const canSeek = (item && item.type !== 'live') || (video.seekable && video.seekable.length > 0 && isFinite(video.duration));
@@ -522,23 +522,18 @@ export default function VideoPlayer({
     const next = Math.max(0, Math.min(maxDur, (video.currentTime || 0) + deltaSeconds));
     video.currentTime = next;
     setCurrentTime(next);
-    const sign = deltaSeconds > 0 ? '+' : '';
-    const durSuffix = isFinite(video.duration) && video.duration > 0 ? (' / ' + formatPlaybackTime(video.duration)) : '';
-    showHudToast((deltaSeconds > 0 ? '» ' : '« ') + sign + deltaSeconds + 's  •  ' + formatPlaybackTime(next) + durSuffix);
-    if (!keepOsdHidden) {
-      showOsd(true);
-    }
-  }, [item, showOsd, showHudToast]);
+    showOsd(enterNavMode === true);
+  }, [item, showOsd]);
 
   // Long-press / hold accelerating seek (-10s -> -30s -> -60s)
   const startHoldSeek = useCallback(function (direction) {
     stopHoldSeek();
-    seekBy(direction * 10, false);
+    seekBy(direction * 10, true);
     holdStepCountRef.current = 1;
     holdIntervalRef.current = setInterval(function () {
       holdStepCountRef.current += 1;
       const step = holdStepCountRef.current >= 7 ? 60 : holdStepCountRef.current >= 3 ? 30 : 10;
-      seekBy(direction * step, false);
+      seekBy(direction * step, true);
     }, 220);
   }, [seekBy, stopHoldSeek]);
 
@@ -616,8 +611,8 @@ export default function VideoPlayer({
   };
 
   // Player media keys:
-  // - Right/Left arrows: seek +10s/-10s (+ hold fast seek) WITHOUT showing player buttons unless navigating OSD
-  // - Up/Down arrows: open player controls (OSD) so you can access Aspect, CC, Audio, Prev/Next Episode, etc.
+  // - Right/Left arrows: immediately seek +10s/-10s (+ hold fast seek) and show the player OSD bar (auto-hides or hides on Back)
+  // - Up/Down arrows: open player controls (OSD) in button-navigation mode for Aspect, CC, Audio, Prev/Next Episode, etc.
   // - OK: pause/play directly (unless navigating another OSD button)
   // - Back: close drawer -> hide OSD -> exit video
   useEffect(function () {
@@ -625,12 +620,12 @@ export default function VideoPlayer({
       stopKeyHoldSeek();
       keyHoldDirRef.current = dir;
       keyHoldStepsRef.current = 1;
-      seekBy(dir * 10, true);
+      seekBy(dir * 10, false);
       keyHoldTimeoutRef.current = setTimeout(function () {
         keyHoldIntervalRef.current = setInterval(function () {
           keyHoldStepsRef.current += 1;
           const step = keyHoldStepsRef.current >= 7 ? 60 : keyHoldStepsRef.current >= 3 ? 30 : 10;
-          seekBy(dir * step, true);
+          seekBy(dir * step, false);
         }, 240);
       }, 360);
     };
@@ -714,7 +709,7 @@ export default function VideoPlayer({
         return;
       }
 
-      // 4. Rewind / Fast-Forward dedicated keys (always seek silently + long press keeps moving)
+      // 4. Rewind / Fast-Forward dedicated keys (seek immediately + show OSD bar + long press keeps moving)
       if (code === WEBOS_KEYS.REWIND || code === WEBOS_KEYS.FAST_FORWARD) {
         e.preventDefault();
         e.stopPropagation();
@@ -724,7 +719,7 @@ export default function VideoPlayer({
         return;
       }
 
-      // 5. Left / Right arrows: immediately seek -10s / +10s (NO player buttons pop-up!) unless navigating OSD buttons
+      // 5. Left / Right arrows: immediately seek -10s / +10s and show OSD bar (unless already navigating OSD buttons via Up/Down)
       if (code === WEBOS_KEYS.LEFT || code === WEBOS_KEYS.RIGHT) {
         const inButtonNav = osdVisible && osdNavModeRef.current;
         if (!inButtonNav) {
@@ -880,21 +875,20 @@ export default function VideoPlayer({
         </div>
       )}
 
-      {/* Compact Seek / Action / Aspect Toast HUD (never pops up full buttons during Left/Right seek!) */}
+      {/* Action / Aspect / Subtitle Status Toast */}
       {hudToast && (
         <div
           className="player-hud-toast"
           style={{
             position: 'absolute',
-            top: '12%',
+            top: '14%',
             left: '50%',
             transform: 'translateX(-50%)',
-            minWidth: 260,
-            padding: '12px 28px',
-            borderRadius: 18,
+            padding: '12px 26px',
+            borderRadius: 16,
             backgroundColor: 'rgba(5, 8, 16, 0.92)',
             border: '2px solid #22d3ee',
-            fontSize: 24,
+            fontSize: 22,
             fontWeight: 800,
             color: '#f8fafc',
             textAlign: 'center',
@@ -902,27 +896,7 @@ export default function VideoPlayer({
             pointerEvents: 'none',
           }}
         >
-          <div>{hudToast}</div>
-          {!osdVisible && item.type !== 'live' && duration > 0 && (
-            <div
-              style={{
-                width: '100%',
-                height: 6,
-                marginTop: 10,
-                borderRadius: 999,
-                backgroundColor: 'rgba(255, 255, 255, 0.2)',
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                style={{
-                  width: progressPct + '%',
-                  height: '100%',
-                  background: 'linear-gradient(90deg, #06b6d4 0%, #38bdf8 100%)',
-                }}
-              />
-            </div>
-          )}
+          {hudToast}
         </div>
       )}
 
@@ -1307,12 +1281,12 @@ export default function VideoPlayer({
                         didMouseDownRef.current = false;
                         return;
                       }
-                      seekBy(-10, false);
+                      seekBy(-10, true);
                     }}
                     onKeyDown={function (e) {
                       if ((e.keyCode || e.which) === WEBOS_KEYS.OK) {
                         e.preventDefault();
-                        seekBy(e.repeat ? -30 : -10, false);
+                        seekBy(e.repeat ? -30 : -10, true);
                       }
                     }}
                     title="Rewind 10 seconds"
@@ -1379,12 +1353,12 @@ export default function VideoPlayer({
                         didMouseDownRef.current = false;
                         return;
                       }
-                      seekBy(10, false);
+                      seekBy(10, true);
                     }}
                     onKeyDown={function (e) {
                       if ((e.keyCode || e.which) === WEBOS_KEYS.OK) {
                         e.preventDefault();
-                        seekBy(e.repeat ? 30 : 10, false);
+                        seekBy(e.repeat ? 30 : 10, true);
                       }
                     }}
                     title="Forward 10 seconds"
