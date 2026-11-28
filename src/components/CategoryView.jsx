@@ -93,6 +93,7 @@ const CategoryView = React.memo(function CategoryView({
   const isPreparing = readyCategory !== categoryType;
 
   const catInputRef = useRef(null);
+  const searchInputRef = useRef(null);
   const catListRef = useRef(null);
   const gridScrollRef = useRef(null);
 
@@ -118,10 +119,35 @@ const CategoryView = React.memo(function CategoryView({
 
   // Focus category search input ONLY after explicit click / OK on the Search button
   useEffect(function () {
-    if (catSearchEditing && catInputRef.current) {
-      try { catInputRef.current.focus(); } catch (e) { /* ignore */ }
-    }
+    if (!catSearchEditing) return undefined;
+    const focusCatInput = function () {
+      if (catInputRef.current) {
+        try {
+          catInputRef.current.focus();
+          if (catInputRef.current.click) catInputRef.current.click();
+        } catch (e) { /* ignore */ }
+      }
+    };
+    focusCatInput();
+    const t = setTimeout(focusCatInput, 40);
+    return function () { clearTimeout(t); };
   }, [catSearchEditing]);
+
+  // One-click Search: immediately focus the search text input so LG webOS virtual keyboard pops up right away
+  useEffect(function () {
+    if (!searchOpen) return undefined;
+    const focusSearchInput = function () {
+      if (searchInputRef.current) {
+        try {
+          searchInputRef.current.focus();
+          if (searchInputRef.current.click) searchInputRef.current.click();
+        } catch (e) { /* ignore */ }
+      }
+    };
+    focusSearchInput();
+    const t = setTimeout(focusSearchInput, 40);
+    return function () { clearTimeout(t); };
+  }, [searchOpen]);
 
   // Reset sidebar selection and search when switching category (keep remembered sortMode!)
   // Defer heavy bucketing/sorting by 1 paint frame so the loading spinner paints immediately on LG webOS 4.0
@@ -623,7 +649,19 @@ const CategoryView = React.memo(function CategoryView({
               data-focusable="true"
               className={'smarters-icon-btn' + (searchOpen || query ? ' active' : '')}
               style={{ marginRight: 10 }}
-              onClick={function () { setSearchOpen(!searchOpen); }}
+              onClick={function () {
+                if (searchOpen && !query) {
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(true);
+                  if (searchInputRef.current) {
+                    try {
+                      searchInputRef.current.focus();
+                      if (searchInputRef.current.click) searchInputRef.current.click();
+                    } catch (e) { /* ignore */ }
+                  }
+                }
+              }}
               title={'Search in ' + title}
               aria-label={'Search in ' + title}
             >
@@ -654,6 +692,7 @@ const CategoryView = React.memo(function CategoryView({
             <div className="form-row" style={{ alignItems: 'center', marginBottom: showKeyboard ? 12 : 0 }}>
               <div className="form-field" style={{ marginBottom: 0 }}>
                 <input
+                  ref={searchInputRef}
                   type="text"
                   data-focusable="true"
                   className="tv-input"
@@ -661,6 +700,17 @@ const CategoryView = React.memo(function CategoryView({
                   placeholder={'Instant search in ' + activeCategoryLabel + ' (English or العربية)...'}
                   value={query}
                   onChange={function (e) { setQuery(e.target.value); }}
+                  onKeyDown={function (e) {
+                    const code = e.keyCode || e.which;
+                    if (code === 13 || code === 27 || code === 461) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      try { e.currentTarget.blur(); } catch (err) { /* ignore */ }
+                      if ((code === 27 || code === 461) && !query) {
+                        setSearchOpen(false);
+                      }
+                    }
+                  }}
                 />
               </div>
               {query && (

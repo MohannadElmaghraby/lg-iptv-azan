@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import TvKeyboard from './TvKeyboard.jsx';
 import MediaCard from './MediaCard.jsx';
 import { prepareSearchIndex, searchCatalog } from '../utils/search.js';
@@ -13,7 +13,23 @@ export default function SearchView({
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('all');
-  const [showKeyboard, setShowKeyboard] = useState(true);
+  const [showKeyboard, setShowKeyboard] = useState(false);
+  const searchInputRef = useRef(null);
+
+  // One-click Search: immediately focus the search input so LG webOS virtual keyboard appears ready to type
+  useEffect(function () {
+    const focusInput = function () {
+      if (searchInputRef.current) {
+        try {
+          searchInputRef.current.focus();
+          if (searchInputRef.current.click) searchInputRef.current.click();
+        } catch (e) { /* ignore */ }
+      }
+    };
+    focusInput();
+    const t = setTimeout(focusInput, 40);
+    return function () { clearTimeout(t); };
+  }, []);
 
   const searchIndex = useMemo(function () {
     return prepareSearchIndex(allItems || []);
@@ -44,6 +60,7 @@ export default function SearchView({
         <div className="form-row" style={{ alignItems: 'center', marginBottom: 0 }}>
           <div className="form-field" style={{ marginBottom: 0 }}>
             <input
+              ref={searchInputRef}
               type="text"
               data-focusable="true"
               className="tv-input"
@@ -51,6 +68,14 @@ export default function SearchView({
               placeholder="Search Live TV, Movies & Series (English or العربية)..."
               value={query}
               onChange={function (e) { setQuery(e.target.value); }}
+              onKeyDown={function (e) {
+                const code = e.keyCode || e.which;
+                if (code === 13) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try { e.currentTarget.blur(); } catch (err) { /* ignore */ }
+                }
+              }}
             />
           </div>
           <button
