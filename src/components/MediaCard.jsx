@@ -10,6 +10,7 @@ export default function MediaCard({
   onRemoveProgress,
   showProgress,
   posterWall,
+  onFocus,
 }) {
   const [imgError, setImgError] = useState(false);
   const typeLabel =
@@ -65,6 +66,7 @@ export default function MediaCard({
           data-focusable="true"
           className="smarters-poster-card media-card"
           onClick={function () { onSelect(item); }}
+          onFocus={onFocus}
         >
           {ratingNum && <span className="smarters-rating-pill">{ratingNum}</span>}
 
@@ -147,6 +149,7 @@ export default function MediaCard({
         data-focusable="true"
         className="media-card"
         onClick={function () { onSelect(item); }}
+        onFocus={onFocus}
       >
         <div className={'media-thumb' + (item.type !== 'live' ? ' poster' : '')}>
           {item.logo && !imgError ? (

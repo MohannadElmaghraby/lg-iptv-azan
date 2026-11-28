@@ -14,6 +14,7 @@ import KidsGamePlayer from './components/KidsGamePlayer.jsx';
 import AzanOverlay from './components/AzanOverlay.jsx';
 import KidsLockOverlay from './components/KidsLockOverlay.jsx';
 import { ResumePromptModal, SeriesModal } from './components/SeriesModal.jsx';
+import DetailsView from './components/DetailsView.jsx';
 import LoadingSpinner from './components/LoadingSpinner.jsx';
 
 import { readStorage, writeStorage, removeStorage } from './utils/storage.js';
@@ -73,11 +74,12 @@ export default function App() {
   const [favorites, setFavorites] = useState(loadFavorites);
   const [watchProgress, setWatchProgress] = useState(loadWatchProgress);
 
-  // Playback & Modals
+  // Playback & Full-Page Details / Modals
   const [playingItem, setPlayingItem] = useState(null);
   const [playingStartSec, setPlayingStartSec] = useState(0);
   const [activeLesson, setActiveLesson] = useState(null);
   const [activeGame, setActiveGame] = useState(null);
+  const [detailsItem, setDetailsItem] = useState(null);
   const [resumePromptEntry, setResumePromptEntry] = useState(null);
   const [seriesModalItem, setSeriesModalItem] = useState(null);
 
@@ -360,21 +362,9 @@ export default function App() {
 
   const handleSelectItem = function (item) {
     if (!item) return;
-    if (item.isSeriesContainer) {
-      setSeriesModalItem(item);
+    if (item.type === 'movies' || item.type === 'series' || item.isSeriesContainer) {
+      setDetailsItem(item);
       return;
-    }
-    if (item.type !== 'live') {
-      const saved = findWatchProgressForItem(watchProgress, item);
-      if (saved && isResumableProgress(saved)) {
-        setResumePromptEntry(Object.assign({}, saved, {
-          url: item.url || saved.url,
-          title: item.title || saved.title,
-          logo: item.logo || saved.logo,
-          group: item.group || saved.group,
-        }));
-        return;
-      }
     }
     startPlayback(item, 0);
   };
@@ -387,6 +377,14 @@ export default function App() {
         return;
       }
     }
+    // If clicking a Movie or Series from Continue Watching, open the full Details page (with Resume right at the top!)
+    if (entry && (entry.type === 'movies' || entry.type === 'series')) {
+      const matchedCatalogItem =
+        (entry.seriesId && catalog.series.find(function (s) { return String(s.seriesId) === String(entry.seriesId); })) ||
+        catalog.items.find(function (it) { return it.id === entry.id || (entry.url && it.url === entry.url); });
+      setDetailsItem(matchedCatalogItem || entry);
+      return;
+    }
     setResumePromptEntry(entry);
   };
 
@@ -397,10 +395,11 @@ export default function App() {
         '[data-modal-scope="azan-overlay"]',
         '[data-modal-scope="kids-lock"]',
         '[data-modal-scope="resume-modal"]',
-        '[data-modal-scope="series-modal"]',
         '[data-modal-scope="player"]',
         '[data-modal-scope="kids-player"]',
         '[data-modal-scope="kids-game"]',
+        '[data-modal-scope="details-page"]',
+        '[data-modal-scope="series-modal"]',
       ];
       for (let i = 0; i < selectors.length; i += 1) {
         const el = document.querySelector(selectors[i]);
@@ -433,6 +432,11 @@ export default function App() {
         if (seriesModalItem) {
           e.preventDefault();
           setSeriesModalItem(null);
+          return;
+        }
+        if (detailsItem && !playingItem && !activeLesson && !activeGame) {
+          e.preventDefault();
+          setDetailsItem(null);
           return;
         }
         if (!playingItem && !activeLesson && !activeGame && activeTab !== 'home') {
@@ -478,19 +482,25 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return function () { window.removeEventListener('keydown', onKeyDown); };
-  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
+  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
 
   useEffect(function () {
     const scope =
       document.querySelector('[data-modal-scope="azan-overlay"]') ||
       document.querySelector('[data-modal-scope="kids-lock"]') ||
       document.querySelector('[data-modal-scope="resume-modal"]') ||
-      document.querySelector('[data-modal-scope="series-modal"]');
+      document.querySelector('[data-modal-scope="series-modal"]') ||
+      document.querySelector('[data-modal-scope="details-page"]');
     if (scope) {
+      const preferred = scope.querySelector('.details-btn-primary');
+      if (preferred) {
+        focusElement(preferred);
+        return;
+      }
       const list = getFocusableElements(scope);
       if (list.length > 0) focusElement(list[0]);
     }
-  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem]);
+  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem]);
 
   const externalPauseReason = activeAzanPrayer
     ? 'azan'
@@ -639,6 +649,34 @@ export default function App() {
             )}
           </div>
         </main>
+      )}
+
+      {/* Full-Page IPTV Smarters Pro Movie & Series Details View */}
+      {detailsItem && (
+        <DetailsView
+          item={detailsItem}
+          xtreamCreds={sourceConfig && sourceConfig.xtream}
+          allSeriesItems={catalog.series}
+          watchProgress={watchProgress}
+          isFavorite={favorites.some(function (f) { return f.id === detailsItem.id; })}
+          onToggleFavorite={handleToggleFavorite}
+          onPlayDirect={function (playable, startSec) {
+            startPlayback(playable, startSec || 0);
+          }}
+          onSelectEpisode={function (ep, savedProg) {
+            if (savedProg) {
+              setResumePromptEntry(Object.assign({}, savedProg, {
+                url: ep.url || savedProg.url,
+                title: ep.title || savedProg.title,
+                logo: ep.logo || savedProg.logo,
+                group: ep.group || savedProg.group,
+              }));
+            } else {
+              startPlayback(ep, 0);
+            }
+          }}
+          onBack={function () { setDetailsItem(null); }}
+        />
       )}
 
       {/* Fullscreen Video Player */}

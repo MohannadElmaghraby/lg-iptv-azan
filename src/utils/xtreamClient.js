@@ -148,7 +148,12 @@ export async function fetchXtreamCatalog(creds, options = {}) {
           title: sr.name || 'Series',
           group: seriesCatMap[String(sr.category_id)] || 'Series',
           logo: sr.cover || '',
+          backdrop: Array.isArray(sr.backdrop_path) ? (sr.backdrop_path[0] || '') : (sr.backdrop_path || ''),
           plot: sr.plot || '',
+          cast: sr.cast || '',
+          director: sr.director || '',
+          genre: sr.genre || '',
+          releaseDate: sr.releaseDate || sr.release_date || '',
           rating: sr.rating || '',
           addedAt: Number(sr.last_modified) || Number(sr.series_id) || 0,
           orderIndex: idx,
@@ -172,6 +177,33 @@ export async function fetchXtreamCatalog(creds, options = {}) {
   };
 }
 
+export async function fetchXtreamVodInfo(creds, vodId) {
+  if (!creds || !creds.serverUrl || !vodId) return { info: {}, movieData: {} };
+  const { serverUrl, username, password } = creds;
+  const url = buildXtreamApiUrl(serverUrl, username, password, 'get_vod_info', {
+    vod_id: vodId,
+  });
+  const data = await fetchJson(url);
+  const info = (data && data.info) || {};
+  const movieData = (data && data.movie_data) || {};
+  return {
+    info: {
+      title: info.name || info.o_name || movieData.name || '',
+      plot: info.plot || info.description || '',
+      cast: info.cast || info.actors || '',
+      director: info.director || '',
+      genre: info.genre || '',
+      releaseDate: info.releasedate || info.release_date || info.year || '',
+      duration: info.duration || '',
+      rating: info.rating || info.rating_5based || '',
+      poster: info.movie_image || info.cover_big || '',
+      backdrop: Array.isArray(info.backdrop_path) ? (info.backdrop_path[0] || '') : (info.backdrop_path || ''),
+      country: info.country || '',
+    },
+    movieData,
+  };
+}
+
 export async function fetchXtreamSeriesEpisodes(creds, seriesId) {
   const { serverUrl, username, password } = creds;
   const url = buildXtreamApiUrl(serverUrl, username, password, 'get_series_info', {
@@ -187,13 +219,18 @@ export async function fetchXtreamSeriesEpisodes(creds, seriesId) {
     const list = Array.isArray(episodesObj[season]) ? episodesObj[season] : [];
     episodesBySeason[season] = list.map(function (ep) {
       const ext = ep.container_extension || 'mp4';
+      const epInfo = ep.info || {};
       return {
         id: 'xt_ep_' + ep.id,
         episodeId: ep.id,
         season: Number(season) || 1,
         episode: Number(ep.episode_num) || 1,
         title: ep.title || ('S' + season + 'E' + ep.episode_num),
-        duration: ep.info && ep.info.duration ? ep.info.duration : '',
+        duration: epInfo.duration || '',
+        plot: epInfo.plot || '',
+        thumbnail: epInfo.movie_image || '',
+        releaseDate: epInfo.releasedate || epInfo.release_date || '',
+        rating: epInfo.rating || '',
         url: buildXtreamStreamUrl(serverUrl, username, password, 'series', ep.id, ext, false),
         type: 'series',
         source: 'xtream',
@@ -201,8 +238,20 @@ export async function fetchXtreamSeriesEpisodes(creds, seriesId) {
     });
   }
 
+  const rawInfo = (data && data.info) || {};
   return {
-    info: (data && data.info) || {},
+    info: {
+      title: rawInfo.name || '',
+      plot: rawInfo.plot || '',
+      cast: rawInfo.cast || '',
+      director: rawInfo.director || '',
+      genre: rawInfo.genre || '',
+      releaseDate: rawInfo.releaseDate || rawInfo.release_date || '',
+      duration: rawInfo.episode_run_time ? (rawInfo.episode_run_time + ' min/ep') : '',
+      rating: rawInfo.rating || rawInfo.rating_5based || '',
+      poster: rawInfo.cover || '',
+      backdrop: Array.isArray(rawInfo.backdrop_path) ? (rawInfo.backdrop_path[0] || '') : (rawInfo.backdrop_path || ''),
+    },
     episodesBySeason,
   };
 }

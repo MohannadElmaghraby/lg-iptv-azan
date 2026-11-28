@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import MediaCard from './MediaCard.jsx';
 import TvKeyboard from './TvKeyboard.jsx';
 import AppIcon from './AppIcon.jsx';
@@ -14,8 +14,10 @@ import { findWatchProgressForItem, formatPlaybackTime } from '../utils/watchProg
 import { formatCountdown } from '../utils/azan.js';
 import { readStorage, writeStorage } from '../utils/storage.js';
 
-const PAGE_SIZE = 25;
-const INITIAL_GROUP_LIMIT = 60;
+const INITIAL_ITEMS = 40;
+const ITEMS_BATCH = 30;
+const INITIAL_GROUPS = 30;
+const GROUPS_BATCH = 25;
 const RECENT_LIST_LIMIT = 100;
 const SORT_PREFS_KEY = 'category_sort_v1';
 
@@ -48,12 +50,17 @@ export default function CategoryView({
   const [selectedMenu, setSelectedMenu] = useState('ALL'); // 'ALL' | 'CONTINUE' | 'RECENT' | 'FAVORITES' | groupName
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [catQuery, setCatQuery] = useState('');
-  const [showAllGroups, setShowAllGroups] = useState(false);
+  const [catSearchEditing, setCatSearchEditing] = useState(false);
+  const [visibleGroupCount, setVisibleGroupCount] = useState(INITIAL_GROUPS);
+  const [visibleItemCount, setVisibleItemCount] = useState(INITIAL_ITEMS);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showKeyboard, setShowKeyboard] = useState(false);
-  const [page, setPage] = useState(0);
+
+  const catInputRef = useRef(null);
+  const catListRef = useRef(null);
+  const gridScrollRef = useRef(null);
 
   // Remembered sort preference per section ('live' | 'movies' | 'series') — defaults to Recently Added!
   const [sortPrefs, setSortPrefs] = useState(function () {
@@ -61,34 +68,60 @@ export default function CategoryView({
   });
   const sortMode = (sortPrefs && sortPrefs[categoryType]) || 'recent';
 
+  const resetGridBuffer = useCallback(function () {
+    setVisibleItemCount(INITIAL_ITEMS);
+    if (gridScrollRef.current) {
+      gridScrollRef.current.scrollTop = 0;
+    }
+  }, []);
+
   const handleSetSort = function (nextMode) {
     const nextPrefs = Object.assign({}, sortPrefs || {}, { [categoryType]: nextMode });
     setSortPrefs(nextPrefs);
     writeStorage(SORT_PREFS_KEY, nextPrefs);
-    setPage(0);
+    resetGridBuffer();
   };
+
+  // Focus category search input ONLY after explicit click / OK on the Search button
+  useEffect(function () {
+    if (catSearchEditing && catInputRef.current) {
+      try { catInputRef.current.focus(); } catch (e) { /* ignore */ }
+    }
+  }, [catSearchEditing]);
 
   // Reset sidebar selection and search when switching category (keep remembered sortMode!)
   useEffect(function () {
     setSelectedMenu('ALL');
     setSidebarOpen(true);
     setCatQuery('');
-    setShowAllGroups(false);
+    setCatSearchEditing(false);
+    setVisibleGroupCount(INITIAL_GROUPS);
     setSearchOpen(false);
     setQuery('');
     setDebouncedQuery('');
     setShowKeyboard(false);
-    setPage(0);
-  }, [categoryType]);
+    resetGridBuffer();
+    if (catListRef.current) {
+      catListRef.current.scrollTop = 0;
+    }
+  }, [categoryType, resetGridBuffer]);
 
   // Fast 100ms debounced instant auto-search while typing
   useEffect(function () {
     const t = setTimeout(function () {
       setDebouncedQuery(query);
-      setPage(0);
+      resetGridBuffer();
     }, 100);
     return function () { clearTimeout(t); };
-  }, [query]);
+  }, [query, resetGridBuffer]);
+
+  // Reset buffered group count when category search changes
+  useEffect(function () {
+    setVisibleGroupCount(INITIAL_GROUPS);
+    if (catListRef.current) {
+      catListRef.current.scrollTop = 0;
+    }
+  }, [catQuery]);
 
   const categoryContinue = useMemo(function () {
     return (continueWatching || []).filter(function (c) {
@@ -134,11 +167,9 @@ export default function CategoryView({
   }, [groups, catQuery]);
 
   const visibleGroups = useMemo(function () {
-    if (catQuery.trim() || showAllGroups || filteredGroups.length <= INITIAL_GROUP_LIMIT) {
-      return filteredGroups;
-    }
-    return filteredGroups.slice(0, INITIAL_GROUP_LIMIT);
-  }, [filteredGroups, catQuery, showAllGroups]);
+    if (filteredGroups.length <= visibleGroupCount) return filteredGroups;
+    return filteredGroups.slice(0, visibleGroupCount);
+  }, [filteredGroups, visibleGroupCount]);
 
   const baseList = useMemo(function () {
     if (selectedMenu === 'CONTINUE') return categoryContinue;
@@ -164,12 +195,45 @@ export default function CategoryView({
     return sortCatalogItems(baseList, sortMode);
   }, [baseList, searchIndex, hasSearchQuery, debouncedQuery, sortMode, selectedMenu]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages - 1);
   const visibleSlice = useMemo(function () {
-    const start = safePage * PAGE_SIZE;
-    return filteredItems.slice(start, start + PAGE_SIZE);
-  }, [filteredItems, safePage]);
+    if (filteredItems.length <= visibleItemCount) return filteredItems;
+    return filteredItems.slice(0, visibleItemCount);
+  }, [filteredItems, visibleItemCount]);
+
+  const loadMoreItems = useCallback(function () {
+    setVisibleItemCount(function (prev) {
+      if (prev >= filteredItems.length) return prev;
+      return Math.min(filteredItems.length, prev + ITEMS_BATCH);
+    });
+  }, [filteredItems.length]);
+
+  const loadMoreGroups = useCallback(function () {
+    setVisibleGroupCount(function (prev) {
+      if (prev >= filteredGroups.length) return prev;
+      return Math.min(filteredGroups.length, prev + GROUPS_BATCH);
+    });
+  }, [filteredGroups.length]);
+
+  const handleGridScroll = function (e) {
+    const el = e.currentTarget;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 460) {
+      loadMoreItems();
+    }
+  };
+
+  const handleCatListScroll = function (e) {
+    const el = e.currentTarget;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+      loadMoreGroups();
+    }
+  };
+
+  const handleSelectMenu = function (menuKey) {
+    setSelectedMenu(menuKey);
+    resetGridBuffer();
+  };
 
   const activeCategoryLabel =
     selectedMenu === 'ALL'
@@ -222,41 +286,86 @@ export default function CategoryView({
             </button>
           </div>
 
-          {/* Search in Categories */}
+          {/* Search in Categories: Button by default so scrolling never triggers TV virtual keyboard */}
           <div className="smarters-cat-search-wrap">
-            <AppIcon name="search" size={18} color="#94a3b8" />
-            <input
-              type="text"
-              data-focusable="true"
-              className="smarters-cat-search-input"
-              dir="auto"
-              aria-label="Search in categories"
-              placeholder="Search in categories"
-              value={catQuery}
-              onChange={function (e) { setCatQuery(e.target.value); }}
-            />
-            {catQuery && (
-              <button
-                type="button"
-                data-focusable="true"
-                className="smarters-icon-btn"
-                style={{ minWidth: 32, height: 32, fontSize: 14, padding: 0 }}
-                onClick={function () { setCatQuery(''); }}
-                aria-label="Clear category search"
-              >
-                ✕
-              </button>
+            {catSearchEditing ? (
+              <>
+                <AppIcon name="search" size={18} color="#22d3ee" />
+                <input
+                  ref={catInputRef}
+                  type="text"
+                  data-focusable="true"
+                  className="smarters-cat-search-input"
+                  dir="auto"
+                  aria-label="Search in categories"
+                  placeholder="Type category name..."
+                  value={catQuery}
+                  onChange={function (e) { setCatQuery(e.target.value); }}
+                  onKeyDown={function (e) {
+                    const code = e.keyCode || e.which;
+                    if (code === 13 || code === 27 || code === 461) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCatSearchEditing(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  data-focusable="true"
+                  className="smarters-icon-btn"
+                  style={{ minWidth: 36, height: 34, fontSize: 13, padding: '0 8px' }}
+                  onClick={function () {
+                    setCatSearchEditing(false);
+                  }}
+                  aria-label="Done searching categories"
+                >
+                  Done
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-focusable="true"
+                  className="smarters-cat-search-trigger"
+                  onClick={function () { setCatSearchEditing(true); }}
+                  aria-label="Search in categories"
+                >
+                  <AppIcon name="search" size={18} color={catQuery ? '#22d3ee' : '#94a3b8'} style={{ marginRight: 10 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} dir="auto">
+                    {catQuery ? ('Filter: ' + catQuery) : 'Search in categories'}
+                  </span>
+                </button>
+                {catQuery && (
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    className="smarters-icon-btn"
+                    style={{ minWidth: 34, height: 34, fontSize: 14, padding: 0, marginLeft: 6 }}
+                    onClick={function () { setCatQuery(''); }}
+                    aria-label="Clear category search"
+                  >
+                    ✕
+                  </button>
+                )}
+              </>
             )}
           </div>
 
-          {/* Flat Full-Width IPTV Category List */}
-          <div className="smarters-cat-list">
+          {/* Flat Full-Width IPTV Category List with Row-by-Row Vertical D-Pad Nav & Buffered Scroll */}
+          <div
+            ref={catListRef}
+            className="smarters-cat-list"
+            data-vertical-list="true"
+            onScroll={handleCatListScroll}
+          >
             {categoryType !== 'live' && (
               <button
                 type="button"
                 data-focusable="true"
                 className={'smarters-cat-row' + (selectedMenu === 'CONTINUE' ? ' active' : '')}
-                onClick={function () { setSelectedMenu('CONTINUE'); setPage(0); }}
+                onClick={function () { handleSelectMenu('CONTINUE'); }}
               >
                 <span className="smarters-cat-label">
                   <span className="smarters-cat-text">CONTINUE WATCHING</span>
@@ -269,7 +378,7 @@ export default function CategoryView({
               type="button"
               data-focusable="true"
               className={'smarters-cat-row' + (selectedMenu === 'RECENT' ? ' active' : '')}
-              onClick={function () { setSelectedMenu('RECENT'); setPage(0); }}
+              onClick={function () { handleSelectMenu('RECENT'); }}
             >
               <span className="smarters-cat-label">
                 <span className="smarters-cat-text">RECENTLY ADDED</span>
@@ -281,7 +390,7 @@ export default function CategoryView({
               type="button"
               data-focusable="true"
               className={'smarters-cat-row' + (selectedMenu === 'ALL' ? ' active' : '')}
-              onClick={function () { setSelectedMenu('ALL'); setPage(0); }}
+              onClick={function () { handleSelectMenu('ALL'); }}
             >
               <span className="smarters-cat-label">
                 <span className="smarters-cat-text">ALL CONTENT</span>
@@ -293,26 +402,31 @@ export default function CategoryView({
               type="button"
               data-focusable="true"
               className={'smarters-cat-row' + (selectedMenu === 'FAVORITES' ? ' active' : '')}
-              onClick={function () { setSelectedMenu('FAVORITES'); setPage(0); }}
+              onClick={function () { handleSelectMenu('FAVORITES'); }}
             >
               <span className="smarters-cat-label">
-                <AppIcon name="star" size={18} color="#facc15" style={{ marginRight: 10 }} />
+                <AppIcon name="star" size={20} color="#facc15" style={{ marginRight: 12 }} />
                 <span className="smarters-cat-text">FAVORITES</span>
               </span>
               <span className="smarters-cat-count">{categoryFavorites.length}</span>
             </button>
 
-            {visibleGroups.map(function (grp) {
+            {visibleGroups.map(function (grp, grpIdx) {
               return (
                 <button
                   key={grp}
                   type="button"
                   data-focusable="true"
                   className={'smarters-cat-row' + (selectedMenu === grp ? ' active' : '')}
-                  onClick={function () { setSelectedMenu(grp); setPage(0); }}
+                  onClick={function () { handleSelectMenu(grp); }}
+                  onFocus={function () {
+                    if (grpIdx >= visibleGroups.length - 6 && visibleGroups.length < filteredGroups.length) {
+                      loadMoreGroups();
+                    }
+                  }}
                 >
                   <span className="smarters-cat-label">
-                    <AppIcon name={activeIconName} size={18} color="#22d3ee" style={{ marginRight: 10 }} />
+                    <AppIcon name={activeIconName} size={20} color="#22d3ee" style={{ marginRight: 12 }} />
                     <span className="smarters-cat-text" dir="auto">{grp}</span>
                   </span>
                   <span className="smarters-cat-count">{(groupCounts[grp] || 0).toLocaleString()}</span>
@@ -320,22 +434,8 @@ export default function CategoryView({
               );
             })}
 
-            {!catQuery.trim() && !showAllGroups && filteredGroups.length > INITIAL_GROUP_LIMIT && (
-              <div style={{ padding: '12px 18px' }}>
-                <button
-                  type="button"
-                  data-focusable="true"
-                  className="tv-btn small"
-                  style={{ width: '100%', marginRight: 0 }}
-                  onClick={function () { setShowAllGroups(true); }}
-                >
-                  Show all {filteredGroups.length} categories
-                </button>
-              </div>
-            )}
-
             {catQuery.trim() && filteredGroups.length === 0 && (
-              <div style={{ fontSize: 15, color: '#94a3b8', padding: '16px 22px' }}>
+              <div style={{ fontSize: 17, color: '#94a3b8', padding: '18px 22px' }}>
                 No matching categories
               </div>
             )}
@@ -486,40 +586,12 @@ export default function CategoryView({
           </div>
         )}
 
-        {/* Poster Wall / Channel Grid */}
-        <div className="smarters-grid-scroll">
-          {totalPages > 1 && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div style={{ fontSize: 15, color: '#94a3b8' }}>
-                Showing {(safePage * PAGE_SIZE + 1).toLocaleString()}–
-                {Math.min((safePage + 1) * PAGE_SIZE, filteredItems.length).toLocaleString()} of{' '}
-                {filteredItems.length.toLocaleString()} • Page {safePage + 1} / {totalPages}
-              </div>
-              <div className="btn-row" style={{ marginBottom: 0 }}>
-                <button
-                  type="button"
-                  data-focusable="true"
-                  className="tv-btn small"
-                  style={{ marginBottom: 0 }}
-                  disabled={safePage === 0}
-                  onClick={function () { setPage(Math.max(0, safePage - 1)); }}
-                >
-                  ◀ Prev
-                </button>
-                <button
-                  type="button"
-                  data-focusable="true"
-                  className="tv-btn small"
-                  style={{ marginBottom: 0 }}
-                  disabled={safePage >= totalPages - 1}
-                  onClick={function () { setPage(Math.min(totalPages - 1, safePage + 1)); }}
-                >
-                  Next ▶
-                </button>
-              </div>
-            </div>
-          )}
-
+        {/* Poster Wall / Channel Grid with Buffered Infinite Scroll (No Prev/Next buttons) */}
+        <div
+          ref={gridScrollRef}
+          className="smarters-grid-scroll"
+          onScroll={handleGridScroll}
+        >
           {loadingSource && (!items || items.length === 0) ? (
             <div>
               <LoadingSpinner
@@ -553,33 +625,46 @@ export default function CategoryView({
               </p>
             </div>
           ) : (
-            <div className={isPosterWall ? ('smarters-poster-grid' + (!sidebarOpen ? ' expanded' : '')) : 'cards-grid'}>
-              {visibleSlice.map(function (item) {
-                const isContinue = selectedMenu === 'CONTINUE';
-                const savedProg = !isContinue && categoryType !== 'live'
-                  ? findWatchProgressForItem(continueWatching, item)
-                  : null;
-                const cardItem = savedProg
-                  ? Object.assign({}, item, {
-                      currentTime: savedProg.currentTime,
-                      duration: savedProg.duration,
-                      progressPercent: savedProg.progressPercent,
-                    })
-                  : item;
-                return (
-                  <MediaCard
-                    key={item.id}
-                    item={cardItem}
-                    isFavorite={isFavoriteItem(favorites, item.id)}
-                    onSelect={isContinue ? onResumeItem : onSelectItem}
-                    onToggleFavorite={onToggleFavorite}
-                    onRemoveProgress={isContinue ? onRemoveContinueItem : null}
-                    showProgress={isContinue || Boolean(savedProg)}
-                    posterWall={isPosterWall}
-                  />
-                );
-              })}
-            </div>
+            <>
+              <div className={isPosterWall ? ('smarters-poster-grid' + (!sidebarOpen ? ' expanded' : '')) : 'cards-grid'}>
+                {visibleSlice.map(function (item, cardIdx) {
+                  const isContinue = selectedMenu === 'CONTINUE';
+                  const savedProg = !isContinue && categoryType !== 'live'
+                    ? findWatchProgressForItem(continueWatching, item)
+                    : null;
+                  const cardItem = savedProg
+                    ? Object.assign({}, item, {
+                        currentTime: savedProg.currentTime,
+                        duration: savedProg.duration,
+                        progressPercent: savedProg.progressPercent,
+                      })
+                    : item;
+                  return (
+                    <MediaCard
+                      key={item.id}
+                      item={cardItem}
+                      isFavorite={isFavoriteItem(favorites, item.id)}
+                      onSelect={isContinue ? onResumeItem : onSelectItem}
+                      onToggleFavorite={onToggleFavorite}
+                      onRemoveProgress={isContinue ? onRemoveContinueItem : null}
+                      showProgress={isContinue || Boolean(savedProg)}
+                      posterWall={isPosterWall}
+                      onFocus={function () {
+                        if (cardIdx >= visibleSlice.length - 12 && visibleSlice.length < filteredItems.length) {
+                          loadMoreItems();
+                        }
+                      }}
+                    />
+                  );
+                })}
+              </div>
+
+              {visibleSlice.length < filteredItems.length && (
+                <div style={{ textAlign: 'center', padding: '16px 0 8px 0', fontSize: 15, color: '#64748b' }}>
+                  Showing {visibleSlice.length.toLocaleString()} of {filteredItems.length.toLocaleString()} • Scroll down for more
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

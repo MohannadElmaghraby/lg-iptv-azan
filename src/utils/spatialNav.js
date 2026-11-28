@@ -54,30 +54,96 @@ export function getFocusableElements(scopeRoot) {
   return list;
 }
 
+function findScrollableParent(el) {
+  let node = el && el.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    try {
+      const style = window.getComputedStyle(node);
+      const oy = style && style.overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 2) {
+        return node;
+      }
+    } catch (e) { /* ignore */ }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function findVerticalListAncestor(el) {
+  let node = el && el.parentElement;
+  while (node && node !== document.body) {
+    if (node.getAttribute && node.getAttribute('data-vertical-list') === 'true') {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Chromium 53-safe nearest-edge scroll:
+ * Does NOT scroll at all while the focused element is already visible inside its scroll
+ * container; once focus reaches/passes the bottom or top edge, scrolls just enough to
+ * reveal the next item cleanly.
+ */
+export function scrollElementIntoViewNearest(el, container, pad) {
+  if (!el || !container) return;
+  const margin = typeof pad === 'number' ? pad : 16;
+  const elRect = el.getBoundingClientRect();
+  const cRect = container.getBoundingClientRect();
+
+  if (elRect.bottom > cRect.bottom - margin) {
+    container.scrollTop += elRect.bottom - (cRect.bottom - margin);
+  } else if (elRect.top < cRect.top + margin) {
+    container.scrollTop -= (cRect.top + margin) - elRect.top;
+  }
+}
+
 export function focusElement(el) {
   if (!el || typeof el.focus !== 'function') return;
+  const scrollParent = findScrollableParent(el);
+  const prevTop = scrollParent ? scrollParent.scrollTop : 0;
+
   try {
-    el.focus({ preventScroll: false });
+    el.focus({ preventScroll: true });
   } catch (e) {
     el.focus();
   }
-  if (typeof el.scrollIntoView === 'function') {
-    try {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    } catch (e) {
-      el.scrollIntoView(false);
-    }
+
+  // Chromium 53 ignores preventScroll and jumps scrollTop during focus(); restore & scroll nearest-edge
+  if (scrollParent) {
+    scrollParent.scrollTop = prevTop;
+    scrollElementIntoViewNearest(el, scrollParent, 16);
   }
 }
 
 /**
- * Spatial direction finder using center-to-center distance with directional alignment bias.
+ * Spatial direction finder using center-to-center distance with directional alignment bias,
+ * plus exact sequential stepping inside [data-vertical-list="true"] containers.
  */
 export function findNextFocusable(currentEl, direction, scopeRoot) {
   const candidates = getFocusableElements(scopeRoot);
   if (candidates.length === 0) return null;
   if (!currentEl || candidates.indexOf(currentEl) === -1) {
     return candidates[0];
+  }
+
+  // Exact sequential row-by-row Up/Down inside vertical sidebar lists
+  if (direction === 'up' || direction === 'down') {
+    const vList = findVerticalListAncestor(currentEl);
+    if (vList) {
+      const listItems = getFocusableElements(vList);
+      const idx = listItems.indexOf(currentEl);
+      if (idx !== -1) {
+        if (direction === 'down') {
+          return idx < listItems.length - 1 ? listItems[idx + 1] : null;
+        }
+        if (direction === 'up' && idx > 0) {
+          return listItems[idx - 1];
+        }
+        // When at top item (idx === 0) and pressing Up, fall through to spatial nav for top controls
+      }
+    }
   }
 
   const curRect = currentEl.getBoundingClientRect();
