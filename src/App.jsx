@@ -82,6 +82,8 @@ export default function App() {
   const [detailsItem, setDetailsItem] = useState(null);
   const [resumePromptEntry, setResumePromptEntry] = useState(null);
   const [seriesModalItem, setSeriesModalItem] = useState(null);
+  const [favToast, setFavToast] = useState('');
+  const favToastTimerRef = useRef(null);
 
   // Azan State
   const [azanSettings, setAzanSettings] = useState(loadAzanSettings);
@@ -334,7 +336,15 @@ export default function App() {
   }, [now, azanSettings]);
 
   const handleToggleFavorite = function (item) {
+    if (!item) return;
     setFavorites(function (prev) {
+      const wasFav = prev.some(function (f) { return f.id === item.id; });
+      const label = (item.title || 'Item').slice(0, 38);
+      setFavToast(wasFav ? ('☆ Removed "' + label + '" from Favorites') : ('★ Added "' + label + '" to Favorites'));
+      if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+      favToastTimerRef.current = setTimeout(function () {
+        setFavToast('');
+      }, 2200);
       return toggleFavoriteItem(prev, item);
     });
   };
@@ -448,27 +458,28 @@ export default function App() {
 
       const inInput = isTextEntryElement(document.activeElement);
       const scope = getScopeRoot();
+      const navOpts = { isRepeat: Boolean(e.repeat) };
 
       if (code === WEBOS_KEYS.LEFT) {
         if (inInput && document.activeElement.selectionStart > 0) return;
         e.preventDefault();
-        moveSpatialFocus('left', scope);
+        moveSpatialFocus('left', scope, navOpts);
       } else if (code === WEBOS_KEYS.RIGHT) {
         if (inInput && document.activeElement.selectionStart < (document.activeElement.value || '').length) return;
         e.preventDefault();
-        moveSpatialFocus('right', scope);
+        moveSpatialFocus('right', scope, navOpts);
       } else if (code === WEBOS_KEYS.UP) {
         if (playingItem && scope.getAttribute && scope.getAttribute('data-modal-scope') === 'player') {
           if (!document.querySelector('.player-osd')) return;
         }
         e.preventDefault();
-        moveSpatialFocus('up', scope);
+        moveSpatialFocus('up', scope, navOpts);
       } else if (code === WEBOS_KEYS.DOWN) {
         if (playingItem && scope.getAttribute && scope.getAttribute('data-modal-scope') === 'player') {
           if (!document.querySelector('.player-osd')) return;
         }
         e.preventDefault();
-        moveSpatialFocus('down', scope);
+        moveSpatialFocus('down', scope, navOpts);
       } else if (code === WEBOS_KEYS.OK) {
         const active = document.activeElement;
         if (active && active.getAttribute && active.getAttribute('data-focusable') === 'true' && !inInput) {
@@ -774,6 +785,34 @@ export default function App() {
           parentPin={parentPin}
           onUnlock={function () { setKidsLocked(false); }}
         />
+      )}
+
+      {/* Favorite Added / Removed Toast (Long-Press OK Feedback) */}
+      {favToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            top: 86,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '12px 26px',
+            borderRadius: 999,
+            backgroundColor: 'rgba(8, 14, 26, 0.95)',
+            border: '2px solid #facc15',
+            color: '#fef08a',
+            fontSize: 20,
+            fontWeight: 800,
+            boxShadow: '0 12px 34px rgba(0, 0, 0, 0.75)',
+            zIndex: 220,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+          }}
+          dir="auto"
+        >
+          {favToast}
+        </div>
       )}
 
       {/* Fullscreen Arabic Azan Overlay */}

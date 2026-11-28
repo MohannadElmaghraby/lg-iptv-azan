@@ -475,30 +475,28 @@ export default function CategoryView({
             )}
 
             {kidsTimer && kidsTimer.active && onOpenKids && (
-              <button
-                type="button"
-                data-focusable="true"
+              <div
+                role="button"
                 className="status-pill kids-timer"
-                style={{ marginRight: 10, padding: '6px 12px', fontSize: 13 }}
+                style={{ marginRight: 10, padding: '6px 12px', fontSize: 13, cursor: 'pointer' }}
                 onClick={onOpenKids}
               >
                 <AppIcon name="kids" size={16} style={{ marginRight: 6 }} />
                 <span>{formatPlaybackTime(kidsTimer.remainingSeconds)}</span>
-              </button>
+              </div>
             )}
 
             {prayer && onOpenAzan && (
-              <button
-                type="button"
-                data-focusable="true"
+              <div
+                role="button"
                 className="status-pill prayer"
-                style={{ padding: '6px 14px', fontSize: 14 }}
+                style={{ padding: '6px 14px', fontSize: 14, cursor: 'pointer' }}
                 onClick={onOpenAzan}
                 title="Next Prayer Countdown"
               >
                 <span dir="rtl" style={{ marginRight: 6 }}>{prayer.ar}</span>
                 <span>• {prayer.en} {countdown}</span>
-              </button>
+              </div>
             )}
           </div>
 
@@ -626,7 +624,10 @@ export default function CategoryView({
             </div>
           ) : (
             <>
-              <div className={isPosterWall ? ('smarters-poster-grid' + (!sidebarOpen ? ' expanded' : '')) : 'cards-grid'}>
+              <div
+                data-grid-nav="true"
+                className={isPosterWall ? ('smarters-poster-grid' + (!sidebarOpen ? ' expanded' : '')) : 'cards-grid'}
+              >
                 {visibleSlice.map(function (item, cardIdx) {
                   const isContinue = selectedMenu === 'CONTINUE';
                   const savedProg = !isContinue && categoryType !== 'live'

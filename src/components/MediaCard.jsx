@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { formatPlaybackTime } from '../utils/watchProgress.js';
 import AppIcon from './AppIcon.jsx';
+import { WEBOS_KEYS } from '../utils/spatialNav.js';
+
+const LONG_PRESS_MS = 550;
 
 export default function MediaCard({
   item,
@@ -13,6 +16,83 @@ export default function MediaCard({
   onFocus,
 }) {
   const [imgError, setImgError] = useState(false);
+  const holdTimerRef = useRef(null);
+  const longPressFiredRef = useRef(false);
+  const keyHoldActiveRef = useRef(false);
+
+  const clearHoldTimer = function () {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  useEffect(function () {
+    return clearHoldTimer;
+  }, []);
+
+  const triggerFavoriteToggle = function () {
+    longPressFiredRef.current = true;
+    clearHoldTimer();
+    if (onToggleFavorite) {
+      onToggleFavorite(item);
+    }
+  };
+
+  const startPointerHold = function () {
+    if (!onToggleFavorite) return;
+    longPressFiredRef.current = false;
+    clearHoldTimer();
+    holdTimerRef.current = setTimeout(triggerFavoriteToggle, LONG_PRESS_MS);
+  };
+
+  const cancelPointerHold = function () {
+    clearHoldTimer();
+  };
+
+  const handleCardKeyDown = function (e) {
+    const code = e.keyCode || e.which;
+    if (code !== WEBOS_KEYS.OK) return;
+
+    // Prevent browser from firing click immediately on Enter keydown so we can distinguish tap vs hold
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+
+    longPressFiredRef.current = false;
+    keyHoldActiveRef.current = true;
+    clearHoldTimer();
+    if (onToggleFavorite) {
+      holdTimerRef.current = setTimeout(triggerFavoriteToggle, LONG_PRESS_MS);
+    }
+  };
+
+  const handleCardKeyUp = function (e) {
+    const code = e.keyCode || e.which;
+    if (code !== WEBOS_KEYS.OK) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearHoldTimer();
+    const wasHolding = keyHoldActiveRef.current;
+    keyHoldActiveRef.current = false;
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
+      return;
+    }
+    if (wasHolding && onSelect) {
+      onSelect(item);
+    }
+  };
+
+  const handleCardClick = function () {
+    clearHoldTimer();
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
+      return;
+    }
+    if (onSelect) onSelect(item);
+  };
+
   const typeLabel =
     item.type === 'live' ? 'LIVE' : item.type === 'movies' ? 'MOVIE' : 'SERIES';
 
@@ -21,52 +101,67 @@ export default function MediaCard({
       ? Math.min(99, Math.max(4, Math.round((item.currentTime / item.duration) * 100)))
       : item.progressPercent || 0;
 
-  const ratingNum = item.rating !== undefined && item.rating !== null && String(item.rating).trim() !== '' && String(item.rating) !== '0'
-    ? String(item.rating).trim().slice(0, 4)
-    : '';
+  const ratingNum =
+    item.rating !== undefined &&
+    item.rating !== null &&
+    String(item.rating).trim() !== '' &&
+    String(item.rating) !== '0'
+      ? String(item.rating).trim().slice(0, 4)
+      : '';
 
   if (posterWall) {
     return (
       <div className="smarters-poster-wrap">
-        <div className="card-action-overlay">
-          {onToggleFavorite && (
-            <button
-              type="button"
-              data-focusable="true"
-              className={'card-icon-btn' + (isFavorite ? ' starred' : '')}
-              onClick={function (e) {
-                e.stopPropagation();
-                onToggleFavorite(item);
-              }}
-              aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-              title={isFavorite ? 'Unstar' : 'Star Favorite'}
-            >
-              {isFavorite ? '★' : '☆'}
-            </button>
-          )}
-          {onRemoveProgress && (
-            <button
-              type="button"
-              data-focusable="true"
-              className="card-icon-btn remove-btn"
-              onClick={function (e) {
-                e.stopPropagation();
-                onRemoveProgress(item.id);
-              }}
-              aria-label={'Remove ' + item.title + ' from Continue Watching'}
-              title="Remove from Continue Watching"
-            >
-              ✕
-            </button>
-          )}
-        </div>
+        {/* Non-D-pad-focusable visual badges: gold star only when favorited, remove only in Continue Watching */}
+        {(isFavorite || onRemoveProgress) && (
+          <div className="card-action-overlay">
+            {isFavorite && (
+              <span
+                className="card-icon-btn starred"
+                onClick={function (e) {
+                  e.stopPropagation();
+                  if (onToggleFavorite) onToggleFavorite(item);
+                }}
+                title="Favorited (Hold OK to toggle)"
+                aria-hidden="true"
+              >
+                ★
+              </span>
+            )}
+            {onRemoveProgress && (
+              <button
+                type="button"
+                tabIndex={-1}
+                className="card-icon-btn remove-btn"
+                onClick={function (e) {
+                  e.stopPropagation();
+                  onRemoveProgress(item.id);
+                }}
+                aria-label={'Remove ' + item.title + ' from Continue Watching'}
+                title="Remove from Continue Watching"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
           data-focusable="true"
+          data-grid-card="true"
           className="smarters-poster-card media-card"
-          onClick={function () { onSelect(item); }}
+          onClick={handleCardClick}
           onFocus={onFocus}
+          onMouseDown={startPointerHold}
+          onMouseUp={cancelPointerHold}
+          onMouseLeave={cancelPointerHold}
+          onTouchStart={startPointerHold}
+          onTouchEnd={cancelPointerHold}
+          onKeyDown={handleCardKeyDown}
+          onKeyUp={handleCardKeyUp}
+          onBlur={cancelPointerHold}
+          title="OK: Open • Hold OK: Add/Remove Favorite"
         >
           {ratingNum && <span className="smarters-rating-pill">{ratingNum}</span>}
 
@@ -111,45 +206,55 @@ export default function MediaCard({
 
   return (
     <div className="media-card-wrap">
-      <div className="card-action-overlay">
-        {onToggleFavorite && (
-          <button
-            type="button"
-            data-focusable="true"
-            className={'card-icon-btn' + (isFavorite ? ' starred' : '')}
-            onClick={function (e) {
-              e.stopPropagation();
-              onToggleFavorite(item);
-            }}
-            aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-            title={isFavorite ? 'Unstar' : 'Star Favorite'}
-          >
-            {isFavorite ? '★' : '☆'}
-          </button>
-        )}
-        {onRemoveProgress && (
-          <button
-            type="button"
-            data-focusable="true"
-            className="card-icon-btn remove-btn"
-            onClick={function (e) {
-              e.stopPropagation();
-              onRemoveProgress(item.id);
-            }}
-            aria-label={'Remove ' + item.title + ' from Continue Watching'}
-            title="Remove from Continue Watching"
-          >
-            ✕
-          </button>
-        )}
-      </div>
+      {(isFavorite || onRemoveProgress) && (
+        <div className="card-action-overlay">
+          {isFavorite && (
+            <span
+              className="card-icon-btn starred"
+              onClick={function (e) {
+                e.stopPropagation();
+                if (onToggleFavorite) onToggleFavorite(item);
+              }}
+              title="Favorited (Hold OK to toggle)"
+              aria-hidden="true"
+            >
+              ★
+            </span>
+          )}
+          {onRemoveProgress && (
+            <button
+              type="button"
+              tabIndex={-1}
+              className="card-icon-btn remove-btn"
+              onClick={function (e) {
+                e.stopPropagation();
+                onRemoveProgress(item.id);
+              }}
+              aria-label={'Remove ' + item.title + ' from Continue Watching'}
+              title="Remove from Continue Watching"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
 
       <button
         type="button"
         data-focusable="true"
+        data-grid-card="true"
         className="media-card"
-        onClick={function () { onSelect(item); }}
+        onClick={handleCardClick}
         onFocus={onFocus}
+        onMouseDown={startPointerHold}
+        onMouseUp={cancelPointerHold}
+        onMouseLeave={cancelPointerHold}
+        onTouchStart={startPointerHold}
+        onTouchEnd={cancelPointerHold}
+        onKeyDown={handleCardKeyDown}
+        onKeyUp={handleCardKeyUp}
+        onBlur={cancelPointerHold}
+        title="OK: Play • Hold OK: Add/Remove Favorite"
       >
         <div className={'media-thumb' + (item.type !== 'live' ? ' poster' : '')}>
           {item.logo && !imgError ? (

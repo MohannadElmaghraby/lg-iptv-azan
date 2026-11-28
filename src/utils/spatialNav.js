@@ -80,6 +80,31 @@ function findVerticalListAncestor(el) {
   return null;
 }
 
+function findGridNavAncestor(el) {
+  let node = el && el.parentElement;
+  while (node && node !== document.body) {
+    if (node.getAttribute && node.getAttribute('data-grid-nav') === 'true') {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function detectGridColumns(cards) {
+  if (!cards || cards.length <= 1) return 1;
+  const firstTop = cards[0].getBoundingClientRect().top;
+  let cols = 1;
+  for (let i = 1; i < cards.length; i += 1) {
+    if (Math.abs(cards[i].getBoundingClientRect().top - firstTop) <= 24) {
+      cols += 1;
+    } else {
+      break;
+    }
+  }
+  return Math.max(1, cols);
+}
+
 /**
  * Chromium 53-safe nearest-edge scroll:
  * Does NOT scroll at all while the focused element is already visible inside its scroll
@@ -119,9 +144,10 @@ export function focusElement(el) {
 
 /**
  * Spatial direction finder using center-to-center distance with directional alignment bias,
- * plus exact sequential stepping inside [data-vertical-list="true"] containers.
+ * plus exact sequential stepping inside [data-vertical-list="true"] and [data-grid-nav="true"].
  */
-export function findNextFocusable(currentEl, direction, scopeRoot) {
+export function findNextFocusable(currentEl, direction, scopeRoot, options) {
+  const isRepeat = Boolean(options && options.isRepeat);
   const candidates = getFocusableElements(scopeRoot);
   if (candidates.length === 0) return null;
   if (!currentEl || candidates.indexOf(currentEl) === -1) {
@@ -141,7 +167,49 @@ export function findNextFocusable(currentEl, direction, scopeRoot) {
         if (direction === 'up' && idx > 0) {
           return listItems[idx - 1];
         }
-        // When at top item (idx === 0) and pressing Up, fall through to spatial nav for top controls
+        // When at top item (idx === 0) and pressing Up while holding repeat, stop at top cleanly
+        if (direction === 'up' && isRepeat) {
+          return null;
+        }
+      }
+    }
+  }
+
+  // Exact 2D column-aligned stepping inside Movies/Series/Live poster grids
+  const grid = findGridNavAncestor(currentEl);
+  if (grid) {
+    const cards = getFocusableElements(grid);
+    const idx = cards.indexOf(currentEl);
+    if (idx !== -1) {
+      const cols = detectGridColumns(cards);
+      const col = idx % cols;
+
+      if (direction === 'down') {
+        if (idx + cols < cards.length) return cards[idx + cols];
+        // If there is a partial last row below current row, jump to its last item
+        const curRow = Math.floor(idx / cols);
+        const lastRow = Math.floor((cards.length - 1) / cols);
+        if (curRow < lastRow) return cards[cards.length - 1];
+        return null;
+      }
+
+      if (direction === 'up') {
+        if (idx - cols >= 0) return cards[idx - cols];
+        // On top row (row 0): stay cleanly inside the poster grid while scrolling up (or on left/center columns)
+        // Only allow a deliberate single non-repeat Up tap on the rightmost 2 columns to reach Search / Sort
+        if (isRepeat || col < Math.max(1, cols - 2)) {
+          return null;
+        }
+      }
+
+      if (direction === 'right') {
+        if (col < cols - 1 && idx + 1 < cards.length) return cards[idx + 1];
+        return null;
+      }
+
+      if (direction === 'left') {
+        if (col > 0) return cards[idx - 1];
+        // At column 0: fall through to spatial nav so Left moves cleanly into the Categories sidebar
       }
     }
   }
@@ -198,9 +266,9 @@ export function findNextFocusable(currentEl, direction, scopeRoot) {
   return best;
 }
 
-export function moveSpatialFocus(direction, scopeRoot) {
+export function moveSpatialFocus(direction, scopeRoot, options) {
   const active = document.activeElement;
-  const next = findNextFocusable(active, direction, scopeRoot);
+  const next = findNextFocusable(active, direction, scopeRoot, options);
   if (next) {
     focusElement(next);
     return true;
