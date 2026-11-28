@@ -42,6 +42,55 @@ function formatStarRating(raw) {
   };
 }
 
+function parseNamesList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map(function (n) { return String(n || '').trim(); }).filter(Boolean);
+  }
+  return String(raw)
+    .split(/[,،\n]+/)
+    .map(function (n) { return n.trim(); })
+    .filter(Boolean);
+}
+
+function getInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function EpisodePreviewThumb({ ep, fallbackImg }) {
+  const [thumbErr, setThumbErr] = useState(false);
+  const src = (!thumbErr && (ep.thumbnail || fallbackImg)) || '';
+
+  return (
+    <div className="details-ep-thumb">
+      {src ? (
+        <img
+          src={src}
+          alt={ep.title || ('Episode ' + ep.episode)}
+          className="details-ep-thumb-img"
+          loading="lazy"
+          onError={function () { setThumbErr(true); }}
+        />
+      ) : (
+        <div className="details-ep-thumb-fallback">
+          <AppIcon name="series" size={44} color="#38bdf8" />
+        </div>
+      )}
+      <div className="details-ep-play-badge">
+        <span className="details-ep-num-pill">E{ep.episode}</span>
+        <span className="details-ep-play-circle" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24">
+            <polygon points="6,4 20,12 6,20" fill="#ffffff" />
+          </svg>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function DetailsView({
   item,
   xtreamCreds,
@@ -58,6 +107,7 @@ export default function DetailsView({
   const [remoteInfo, setRemoteInfo] = useState(null);
   const [episodesBySeason, setEpisodesBySeason] = useState({});
   const [activeSeason, setActiveSeason] = useState('1');
+  const [activeDetailTab, setActiveDetailTab] = useState('episodes'); // 'episodes' | 'cast'
   const [posterErr, setPosterErr] = useState(false);
   const [backdropErr, setBackdropErr] = useState(false);
 
@@ -73,6 +123,7 @@ export default function DetailsView({
     setEpisodesBySeason({});
     setPosterErr(false);
     setBackdropErr(false);
+    setActiveDetailTab(isSeries ? 'episodes' : 'cast');
 
     if (!item) return undefined;
 
@@ -108,7 +159,7 @@ export default function DetailsView({
     }
 
     return function () { active = false; };
-  }, [item, isXtreamSeries, isXtreamMovie, xtreamCreds]);
+  }, [item, isSeries, isXtreamSeries, isXtreamMovie, xtreamCreds]);
 
   // For M3U series (non-Xtream containers), automatically group sibling episodes into seasons
   const m3uSeasons = useMemo(function () {
@@ -160,7 +211,6 @@ export default function DetailsView({
     const direct = findWatchProgressForItem(watchProgress, item);
     if (direct && isResumableProgress(direct)) return direct;
 
-    // For series, check if any episode in any season has saved progress
     if (isSeries) {
       let best = null;
       for (let s = 0; s < seasonKeys.length; s += 1) {
@@ -179,15 +229,21 @@ export default function DetailsView({
     return null;
   }, [item, watchProgress, isSeries, seasonKeys, effectiveEpisodesBySeason]);
 
+  const info = remoteInfo || {};
+  const castNames = useMemo(function () {
+    return parseNamesList(info.cast || (item && item.cast));
+  }, [info.cast, item]);
+
+  const directorNames = useMemo(function () {
+    return parseNamesList(info.director || (item && item.director));
+  }, [info.director, item]);
+
   if (!item) return null;
 
-  const info = remoteInfo || {};
   const displayTitle = info.title || item.title;
   const posterUrl = (!posterErr && (info.poster || item.logo)) || '';
   const backdropUrl = (!backdropErr && (info.backdrop || info.poster || item.backdrop || item.logo)) || '';
   const plot = info.plot || item.plot || '';
-  const cast = info.cast || item.cast || '';
-  const director = info.director || item.director || '';
   const genre = info.genre || item.genre || item.group || '';
   const releaseDate = info.releaseDate || item.releaseDate || '';
   const duration = info.duration || item.duration || '';
@@ -257,6 +313,8 @@ export default function DetailsView({
         ? (firstEpisode ? '▶ Play S' + firstEpisode.season + ' E' + firstEpisode.episode : '▶ Play Series')
         : '▶ Watch Movie');
 
+  const totalCastCount = directorNames.length + castNames.length;
+
   return (
     <div className="details-page" data-modal-scope="details-page">
       {/* Subtle Fullscreen Backdrop */}
@@ -303,7 +361,7 @@ export default function DetailsView({
           </button>
         </div>
 
-        {/* Hero Poster + Full Metadata & Actions */}
+        {/* Hero Poster + Metadata & Actions */}
         <div className="details-hero">
           <div className="details-poster-box">
             {posterUrl ? (
@@ -357,21 +415,15 @@ export default function DetailsView({
                 : 'Press Watch Now to begin streaming on your LG OLED TV.')}
             </p>
 
-            {/* Director & Cast Grid */}
-            <div className="details-credits">
-              {director && (
+            {/* Quick Director Preview */}
+            {directorNames.length > 0 && (
+              <div className="details-credits">
                 <div className="details-credit-row">
                   <span className="details-credit-label">Director:</span>
-                  <span className="details-credit-value" dir="auto">{director}</span>
+                  <span className="details-credit-value" dir="auto">{directorNames.join(', ')}</span>
                 </div>
-              )}
-              {cast && (
-                <div className="details-credit-row">
-                  <span className="details-credit-label">Cast:</span>
-                  <span className="details-credit-value" dir="auto">{cast}</span>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Action Buttons */}
             <div className="details-actions">
@@ -434,89 +486,159 @@ export default function DetailsView({
           </div>
         )}
 
-        {/* Full-Page Series Seasons & Episodes Section */}
-        {isSeries && !loading && seasonKeys.length > 0 && (
+        {/* Bottom Tabbed Section: Episodes (Single Column with Image Previews) | Cast */}
+        {!loading && (isSeries || totalCastCount > 0) && (
           <div className="details-seasons-section">
             <div className="details-seasons-header">
-              <h2 className="details-section-heading">Seasons &amp; Episodes</h2>
-              <div className="details-season-tabs">
-                {seasonKeys.map(function (sKey) {
-                  const epCount = (effectiveEpisodesBySeason[sKey] || []).length;
-                  return (
-                    <button
-                      key={sKey}
-                      type="button"
-                      data-focusable="true"
-                      className={'details-season-tab' + (activeSeason === sKey ? ' active' : '')}
-                      onClick={function () { setActiveSeason(sKey); }}
-                    >
-                      Season {sKey} ({epCount})
-                    </button>
-                  );
-                })}
+              {/* Primary Tabs: Episodes | Cast */}
+              <div className="details-main-tabs">
+                {isSeries && (
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    className={'details-main-tab' + (activeDetailTab === 'episodes' ? ' active' : '')}
+                    onClick={function () { setActiveDetailTab('episodes'); }}
+                  >
+                    Episodes ({activeEpisodes.length})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-focusable="true"
+                  className={'details-main-tab' + (activeDetailTab === 'cast' ? ' active' : '')}
+                  onClick={function () { setActiveDetailTab('cast'); }}
+                >
+                  Cast &amp; Crew{totalCastCount > 0 ? (' (' + totalCastCount + ')') : ''}
+                </button>
               </div>
+
+              {/* Season Selector Pills (shown when viewing Episodes tab) */}
+              {isSeries && activeDetailTab === 'episodes' && seasonKeys.length > 0 && (
+                <div className="details-season-tabs">
+                  {seasonKeys.map(function (sKey) {
+                    const epCount = (effectiveEpisodesBySeason[sKey] || []).length;
+                    return (
+                      <button
+                        key={sKey}
+                        type="button"
+                        data-focusable="true"
+                        className={'details-season-tab' + (activeSeason === sKey ? ' active' : '')}
+                        onClick={function () { setActiveSeason(sKey); }}
+                      >
+                        Season {sKey} ({epCount})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <div className="details-episodes-grid">
-              {activeEpisodes.map(function (ep) {
-                const epProg = findWatchProgressForItem(watchProgress, ep);
-                const resumable = epProg && isResumableProgress(epProg);
-                const playable = buildPlayableEpisode(ep);
-                return (
-                  <div key={ep.id} className="details-episode-wrap">
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      className="details-episode-card"
-                      onClick={function () {
-                        if (onSelectEpisode) {
-                          onSelectEpisode(playable, resumable ? epProg : null);
-                        } else {
-                          onPlayDirect(playable, resumable ? (epProg.currentTime || 0) : 0);
-                        }
-                      }}
-                    >
-                      <div className="details-ep-thumb">
-                        {ep.thumbnail ? (
-                          <img src={ep.thumbnail} alt="" className="details-ep-thumb-img" />
-                        ) : (
-                          <div className="details-ep-num-badge">E{ep.episode}</div>
-                        )}
-                      </div>
+            {/* Single-Column Episodes List with Large Image Preview */}
+            {isSeries && activeDetailTab === 'episodes' && (
+              <div className="details-episodes-list">
+                {activeEpisodes.length === 0 ? (
+                  <div className="panel" style={{ color: '#94a3b8' }}>
+                    No episodes listed for Season {activeSeason}.
+                  </div>
+                ) : (
+                  activeEpisodes.map(function (ep) {
+                    const epProg = findWatchProgressForItem(watchProgress, ep);
+                    const resumable = epProg && isResumableProgress(epProg);
+                    const playable = buildPlayableEpisode(ep);
+                    return (
+                      <button
+                        key={ep.id}
+                        type="button"
+                        data-focusable="true"
+                        className="details-episode-row"
+                        onClick={function () {
+                          if (onSelectEpisode) {
+                            onSelectEpisode(playable, resumable ? epProg : null);
+                          } else {
+                            onPlayDirect(playable, resumable ? (epProg.currentTime || 0) : 0);
+                          }
+                        }}
+                      >
+                        <EpisodePreviewThumb ep={ep} fallbackImg={backdropUrl || posterUrl} />
 
-                      <div className="details-ep-body">
-                        <div className="details-ep-top">
-                          <span className="details-ep-label">
-                            S{ep.season} • Episode {ep.episode}
-                          </span>
-                          {ep.duration && (
-                            <span className="details-ep-dur">{ep.duration}</span>
+                        <div className="details-ep-body">
+                          <div className="details-ep-top">
+                            <span className="details-ep-label">
+                              Season {ep.season} • Episode {ep.episode}
+                            </span>
+                            {ep.duration && (
+                              <span className="details-ep-dur">{ep.duration}</span>
+                            )}
+                          </div>
+
+                          <div className="details-ep-title" dir="auto">{ep.title}</div>
+
+                          {ep.plot && (
+                            <div className="details-ep-plot" dir="auto">{ep.plot}</div>
+                          )}
+
+                          {resumable && (
+                            <div className="details-ep-resume">
+                              ▶ Resume at {formatPlaybackTime(epProg.currentTime)}
+                            </div>
                           )}
                         </div>
-                        <div className="details-ep-title" dir="auto">{ep.title}</div>
-                        {ep.plot && (
-                          <div className="details-ep-plot" dir="auto">{ep.plot}</div>
-                        )}
-                        {resumable && (
-                          <div className="details-ep-resume">
-                            ▶ Resume at {formatPlaybackTime(epProg.currentTime)}
+
+                        {resumable && epProg.progressPercent > 0 && (
+                          <div className="details-ep-progress">
+                            <div
+                              className="details-ep-progress-fill"
+                              style={{ width: epProg.progressPercent + '%' }}
+                            />
                           </div>
                         )}
-                      </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
 
-                      {resumable && epProg.progressPercent > 0 && (
-                        <div className="details-ep-progress">
-                          <div
-                            className="details-ep-progress-fill"
-                            style={{ width: epProg.progressPercent + '%' }}
-                          />
-                        </div>
-                      )}
-                    </button>
+            {/* Cast & Crew Tab Panel */}
+            {activeDetailTab === 'cast' && (
+              <div>
+                {totalCastCount === 0 ? (
+                  <div className="panel" style={{ color: '#94a3b8', fontSize: 18 }}>
+                    Cast information was not provided by your IPTV server for this title.
                   </div>
-                );
-              })}
-            </div>
+                ) : (
+                  <div className="details-cast-grid">
+                    {directorNames.map(function (name) {
+                      return (
+                        <div key={'dir_' + name} className="details-cast-wrap">
+                          <div className="details-cast-card">
+                            <div className="details-cast-avatar director">{getInitials(name)}</div>
+                            <div className="details-cast-info">
+                              <div className="details-cast-name" dir="auto">{name}</div>
+                              <div className="details-cast-role director">Director</div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {castNames.map(function (name) {
+                      return (
+                        <div key={'cast_' + name} className="details-cast-wrap">
+                          <div className="details-cast-card">
+                            <div className="details-cast-avatar">{getInitials(name)}</div>
+                            <div className="details-cast-info">
+                              <div className="details-cast-name" dir="auto">{name}</div>
+                              <div className="details-cast-role">Cast</div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

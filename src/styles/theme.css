@@ -2002,10 +2002,10 @@ select {
   transform: scale(1.04);
 }
 
-/* Series Seasons & Episodes Section */
+/* Series / Movie Bottom Tabbed Section (Episodes | Cast & Crew) */
 .details-seasons-section {
   border-top: 1px solid rgba(255, 255, 255, 0.12);
-  padding-top: 26px;
+  padding-top: 24px;
 }
 
 .details-seasons-header {
@@ -2013,14 +2013,43 @@ select {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 
-.details-section-heading {
-  font-size: 26px;
+.details-main-tabs {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.details-main-tab {
+  height: 52px;
+  padding: 0 28px;
+  margin-right: 14px;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  background-color: rgba(15, 23, 42, 0.84);
+  color: #cbd5e1;
+  font-size: 21px;
   font-weight: 900;
+  cursor: pointer;
+  transition: border-color 0.13s ease, background-color 0.13s ease, transform 0.13s ease;
+}
+
+.details-main-tab.active {
+  border-color: #22d3ee;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32) 0%, rgba(14, 116, 144, 0.55) 100%);
   color: #ffffff;
-  margin: 0 20px 10px 0;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.28);
+}
+
+.details-main-tab:hover,
+.details-main-tab:focus {
+  outline: none;
+  border-color: #ffffff;
+  background-color: #0ea5e9;
+  color: #ffffff;
+  transform: scale(1.04);
 }
 
 .details-season-tabs {
@@ -2032,7 +2061,7 @@ select {
 .details-season-tab {
   height: 48px;
   padding: 0 22px;
-  margin-right: 10px;
+  margin-left: 10px;
   margin-bottom: 10px;
   border-radius: 999px;
   border: 2px solid rgba(255, 255, 255, 0.16);
@@ -2059,26 +2088,21 @@ select {
   transform: scale(1.04);
 }
 
-.details-episodes-grid {
+/* Single-Column Episode Rows with Large 16:9 Image Previews */
+.details-episodes-list {
   display: flex;
-  flex-wrap: wrap;
-  margin-right: -18px;
+  flex-direction: column;
 }
 
-.details-episode-wrap {
-  width: calc(50% - 18px);
-  margin-right: 18px;
-  margin-bottom: 18px;
-}
-
-.details-episode-card {
+.details-episode-row {
   position: relative;
   display: flex;
-  align-items: stretch;
+  align-items: center;
   width: 100%;
-  min-height: 128px;
-  padding: 14px;
-  border-radius: 14px;
+  min-height: 158px;
+  padding: 16px 22px;
+  margin-bottom: 16px;
+  border-radius: 16px;
   border: 2px solid rgba(255, 255, 255, 0.1);
   background-color: rgba(15, 23, 42, 0.86);
   color: #f8fafc;
@@ -2088,26 +2112,25 @@ select {
   transition: transform 0.13s ease, border-color 0.13s ease, background-color 0.13s ease;
 }
 
-.details-episode-card:hover,
-.details-episode-card:focus {
+.details-episode-row:hover,
+.details-episode-row:focus {
   outline: none;
   border-color: #22d3ee;
   background-color: rgba(14, 116, 144, 0.36);
-  transform: scale(1.02);
-  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.4), 0 12px 26px rgba(0, 0, 0, 0.55);
+  transform: scale(1.012);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.45), 0 12px 28px rgba(0, 0, 0, 0.6);
 }
 
 .details-ep-thumb {
-  width: 168px;
-  min-width: 168px;
-  height: 100px;
-  border-radius: 10px;
+  position: relative;
+  width: 244px;
+  min-width: 244px;
+  height: 138px;
+  border-radius: 12px;
   overflow: hidden;
   background: linear-gradient(145deg, #16233a 0%, #0b1220 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-right: 26px;
 }
 
 .details-ep-thumb-img {
@@ -2117,10 +2140,43 @@ select {
   display: block;
 }
 
-.details-ep-num-badge {
-  font-size: 30px;
-  font-weight: 900;
+.details-ep-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.details-ep-play-badge {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.details-ep-num-pill {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background-color: rgba(5, 8, 16, 0.86);
+  border: 1px solid rgba(34, 211, 238, 0.6);
   color: #38bdf8;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.details-ep-play-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background-color: rgba(14, 165, 233, 0.92);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
 }
 
 .details-ep-body {
@@ -2135,11 +2191,11 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
 }
 
 .details-ep-label {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 800;
   color: #38bdf8;
   text-transform: uppercase;
@@ -2147,34 +2203,34 @@ select {
 }
 
 .details-ep-dur {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 700;
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 .details-ep-title {
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 800;
   color: #ffffff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .details-ep-plot {
-  font-size: 15px;
-  color: #94a3b8;
-  line-height: 1.35;
-  max-height: 40px;
+  font-size: 17px;
+  color: #cbd5e1;
+  line-height: 1.42;
+  max-height: 48px;
   overflow: hidden;
 }
 
 .details-ep-resume {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 800;
   color: #22d3ee;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .details-ep-progress {
@@ -2182,12 +2238,80 @@ select {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 4px;
+  height: 5px;
   background-color: rgba(255, 255, 255, 0.16);
 }
 
 .details-ep-progress-fill {
   height: 100%;
   background: linear-gradient(90deg, #06b6d4 0%, #38bdf8 100%);
+}
+
+/* Cast & Crew Tab Grid */
+.details-cast-grid {
+  display: flex;
+  flex-wrap: wrap;
+  margin-right: -18px;
+}
+
+.details-cast-wrap {
+  width: calc(25% - 18px);
+  margin-right: 18px;
+  margin-bottom: 18px;
+}
+
+.details-cast-card {
+  display: flex;
+  align-items: center;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background-color: rgba(15, 23, 42, 0.88);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+}
+
+.details-cast-avatar {
+  width: 58px;
+  min-width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #0ea5e9 0%, #1d4ed8 100%);
+  color: #ffffff;
+  font-size: 21px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 16px;
+}
+
+.details-cast-avatar.director {
+  background: linear-gradient(145deg, #f59e0b 0%, #b45309 100%);
+}
+
+.details-cast-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.details-cast-name {
+  font-size: 19px;
+  font-weight: 800;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 4px;
+}
+
+.details-cast-role {
+  font-size: 14px;
+  font-weight: 700;
+  color: #38bdf8;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.details-cast-role.director {
+  color: #facc15;
 }
 
