@@ -426,7 +426,6 @@ export default function CategoryView({
                   }}
                 >
                   <span className="smarters-cat-label">
-                    <AppIcon name={activeIconName} size={20} color="#22d3ee" style={{ marginRight: 12 }} />
                     <span className="smarters-cat-text" dir="auto">{grp}</span>
                   </span>
                   <span className="smarters-cat-count">{(groupCounts[grp] || 0).toLocaleString()}</span>
