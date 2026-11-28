@@ -366,7 +366,7 @@ export default function DetailsView({
     return Object.assign({}, ep, {
       seriesId: item.seriesId || ep.seriesId,
       seriesTitle: displayTitle,
-      logo: ep.thumbnail || posterUrl || item.logo,
+      logo: posterUrl || item.logo || ep.thumbnail,
       group: item.group || displayTitle,
       title: isXtreamSeries
         ? (displayTitle + ' - S' + ep.season + 'E' + ep.episode + (ep.title ? ' • ' + ep.title : ''))
@@ -392,7 +392,7 @@ export default function DetailsView({
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
           url: savedProgress.url || item.url,
-          logo: savedProgress.logo || posterUrl || item.logo,
+          logo: posterUrl || item.logo || savedProgress.logo,
         }),
         savedProgress.currentTime || 0,
         queue
@@ -427,7 +427,7 @@ export default function DetailsView({
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
           url: savedProgress.url,
-          logo: savedProgress.logo || posterUrl || item.logo,
+          logo: posterUrl || item.logo || savedProgress.logo,
         }),
         0,
         queue

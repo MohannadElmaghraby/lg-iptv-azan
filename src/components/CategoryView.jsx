@@ -298,7 +298,41 @@ const CategoryView = React.memo(function CategoryView({
   const preparedVisibleCards = useMemo(function () {
     const isContinue = selectedMenu === 'CONTINUE';
     const isLive = categoryType === 'live';
+
+    // When showing Continue Watching for Series, always resolve the Series poster image (not episode thumbnail)
+    let seriesPosterById = null;
+    let seriesPosterByTitle = null;
+    if (isContinue && categoryType === 'series' && Array.isArray(items) && items.length > 0) {
+      seriesPosterById = Object.create(null);
+      seriesPosterByTitle = Object.create(null);
+      for (let i = 0; i < items.length; i += 1) {
+        const s = items[i];
+        if (!s || !s.logo) continue;
+        if (s.seriesId !== null && s.seriesId !== undefined) {
+          seriesPosterById[String(s.seriesId)] = s.logo;
+        }
+        if (s.title) {
+          seriesPosterByTitle[s.title.trim().toLowerCase()] = s.logo;
+        }
+      }
+    }
+
     return visibleSlice.map(function (item) {
+      if (isContinue && categoryType === 'series' && seriesPosterById) {
+        const resolvedPoster =
+          (item.seriesId && seriesPosterById[String(item.seriesId)]) ||
+          (item.seriesTitle && seriesPosterByTitle[item.seriesTitle.trim().toLowerCase()]) ||
+          item.logo;
+        const cardItem = resolvedPoster && resolvedPoster !== item.logo
+          ? Object.assign({}, item, { logo: resolvedPoster })
+          : item;
+        return {
+          id: item.id,
+          cardItem,
+          showProgress: true,
+        };
+      }
+
       const savedProg = !isContinue && !isLive
         ? findWatchProgressForItem(continueWatching, item)
         : null;
@@ -315,7 +349,7 @@ const CategoryView = React.memo(function CategoryView({
         showProgress: isContinue || Boolean(savedProg),
       };
     });
-  }, [visibleSlice, selectedMenu, categoryType, continueWatching]);
+  }, [visibleSlice, selectedMenu, categoryType, continueWatching, items]);
 
   // Deferred batch expansion so ArrowDown focus highlight paints immediately without waiting for React to mount 25 new DOM nodes
   const scheduleLoadMoreItems = useCallback(function () {
