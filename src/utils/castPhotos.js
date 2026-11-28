@@ -4,7 +4,7 @@
  */
 import { readStorage, writeStorage } from './storage.js';
 
-const CACHE_KEY = 'cast_photos_cache_v1';
+const CACHE_KEY = 'cast_photos_cache_v2';
 const MAX_CACHE_ENTRIES = 250;
 const memoryCache = Object.create(null);
 let cacheHydrated = false;
@@ -53,7 +53,7 @@ async function queryWikiSearchPhoto(lang, name) {
   const url =
     'https://' +
     lang +
-    '.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&prop=pageimages&pithumbsize=240&gsrsearch=' +
+    '.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&prop=pageimages&pithumbsize=480&gsrsearch=' +
     encodeURIComponent(name);
   const res = await fetch(url);
   if (!res.ok) return '';

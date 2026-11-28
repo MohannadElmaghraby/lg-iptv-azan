@@ -744,7 +744,7 @@ export default function DetailsView({
               </div>
             )}
 
-            {/* Cast & Crew Tab Panel */}
+            {/* Cast & Crew Single-Column List with Large Portrait Previews */}
             {activeDetailTab === 'cast' && (
               <div>
                 {totalCastCount === 0 ? (
@@ -752,31 +752,43 @@ export default function DetailsView({
                     Cast information was not provided by your IPTV server for this title.
                   </div>
                 ) : (
-                  <div className="details-cast-grid">
+                  <div className="details-cast-list" data-vertical-list="true">
                     {directorNames.map(function (name) {
                       return (
-                        <div key={'dir_' + name} className="details-cast-wrap">
-                          <div className="details-cast-card">
-                            <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector />
-                            <div className="details-cast-info">
-                              <div className="details-cast-name" dir="auto">{name}</div>
-                              <div className="details-cast-role director">Director</div>
+                        <button
+                          key={'dir_' + name}
+                          type="button"
+                          data-focusable="true"
+                          className="details-cast-row"
+                        >
+                          <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector />
+                          <div className="details-cast-info">
+                            <div className="details-cast-role director">Director</div>
+                            <div className="details-cast-name" dir="auto">{name}</div>
+                            <div className="details-cast-sub" dir="auto">
+                              Director • {displayTitle}
                             </div>
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                     {castNames.map(function (name) {
                       return (
-                        <div key={'cast_' + name} className="details-cast-wrap">
-                          <div className="details-cast-card">
-                            <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector={false} />
-                            <div className="details-cast-info">
-                              <div className="details-cast-name" dir="auto">{name}</div>
-                              <div className="details-cast-role">Cast</div>
+                        <button
+                          key={'cast_' + name}
+                          type="button"
+                          data-focusable="true"
+                          className="details-cast-row"
+                        >
+                          <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector={false} />
+                          <div className="details-cast-info">
+                            <div className="details-cast-role">Cast</div>
+                            <div className="details-cast-name" dir="auto">{name}</div>
+                            <div className="details-cast-sub" dir="auto">
+                              Starring in {displayTitle}
                             </div>
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
