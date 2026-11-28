@@ -30,6 +30,8 @@ import {
   isResumableProgress,
   removeWatchProgressById,
   clearAllWatchProgress,
+  loadWatchHistory,
+  upsertWatchHistory,
 } from './utils/watchProgress.js';
 import {
   loadAzanSettings,
@@ -74,6 +76,7 @@ export default function App() {
 
   const [favorites, setFavorites] = useState(loadFavorites);
   const [watchProgress, setWatchProgress] = useState(loadWatchProgress);
+  const [watchHistory, setWatchHistory] = useState(loadWatchHistory);
 
   // Playback & Full-Page Details / Modals
   const [playingItem, setPlayingItem] = useState(null);
@@ -355,6 +358,9 @@ export default function App() {
     setWatchProgress(function (prev) {
       return upsertWatchProgress(prev, payload);
     });
+    setWatchHistory(function (prev) {
+      return upsertWatchHistory(prev, payload);
+    });
   }, []);
 
   const handleRemoveContinueItem = useCallback(function (id) {
@@ -591,6 +597,7 @@ export default function App() {
               groups={(catalog.groups && catalog.groups[activeTab]) || EMPTY_CATALOG.groups.live}
               favorites={favorites}
               continueWatching={watchProgress}
+              watchHistory={watchHistory}
               azanSettings={azanSettings}
               kidsTimer={kidsTimer}
               loadingSource={loadingSource}
@@ -707,6 +714,7 @@ export default function App() {
           xtreamCreds={sourceConfig && sourceConfig.xtream}
           allSeriesItems={catalog.series}
           watchProgress={watchProgress}
+          watchHistory={watchHistory}
           isFavorite={favorites.some(function (f) { return f.id === detailsItem.id; })}
           onToggleFavorite={handleToggleFavorite}
           onPlayDirect={function (playable, startSec, episodeQueue) {

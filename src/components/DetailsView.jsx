@@ -4,6 +4,7 @@ import { fetchCastPhotos, getCachedPersonPhoto } from '../utils/castPhotos.js';
 import {
   formatPlaybackTime,
   findWatchProgressForItem,
+  findWatchHistoryForItem,
   isResumableProgress,
 } from '../utils/watchProgress.js';
 import AppIcon from './AppIcon.jsx';
@@ -118,6 +119,7 @@ export default function DetailsView({
   xtreamCreds,
   allSeriesItems,
   watchProgress,
+  watchHistory,
   isFavorite,
   onToggleFavorite,
   onPlayDirect,
@@ -450,6 +452,13 @@ export default function DetailsView({
         : '▶ Watch Movie');
 
   const totalCastCount = directorNames.length + castNames.length;
+  const movieHist = !isSeries ? findWatchHistoryForItem(watchHistory, item) : null;
+  const movieWatchedPct = !isSeries
+    ? (movieHist && movieHist.percent > 0
+        ? movieHist.percent
+        : (savedProgress && savedProgress.progressPercent > 0 ? savedProgress.progressPercent : 0))
+    : 0;
+  const movieIsCompleted = Boolean(!isSeries && ((movieHist && movieHist.completed) || movieWatchedPct >= 100));
 
   return (
     <div
@@ -523,6 +532,14 @@ export default function DetailsView({
             {ratingObj && (
               <div className="details-poster-rating">★ {ratingObj.score}</div>
             )}
+            {movieWatchedPct > 0 && (
+              <div className="details-poster-progress" data-watched-pct={movieWatchedPct}>
+                <div
+                  className="details-poster-progress-fill"
+                  style={{ width: Math.min(100, movieWatchedPct) + '%' }}
+                />
+              </div>
+            )}
           </div>
 
           <div className="details-info-col">
@@ -534,6 +551,11 @@ export default function DetailsView({
                 <span className="details-meta-pill rating">
                   <span style={{ color: '#facc15', marginRight: 6 }}>{ratingObj.stars}</span>
                   <span>{ratingObj.score} / 10</span>
+                </span>
+              )}
+              {!isSeries && movieWatchedPct > 0 && (
+                <span className="details-meta-pill watched">
+                  {movieIsCompleted ? '✓ Watched • 100%' : (movieWatchedPct + '% Watched')}
                 </span>
               )}
               {releaseDate && (
@@ -688,7 +710,12 @@ export default function DetailsView({
                 ) : (
                   activeEpisodes.map(function (ep) {
                     const epProg = findWatchProgressForItem(watchProgress, ep);
-                    const resumable = epProg && isResumableProgress(epProg);
+                    const epHist = findWatchHistoryForItem(watchHistory, ep);
+                    const resumable = Boolean(epProg && isResumableProgress(epProg));
+                    const watchedPct = epHist && epHist.percent > 0
+                      ? epHist.percent
+                      : (resumable && epProg && epProg.progressPercent > 0 ? epProg.progressPercent : 0);
+                    const isCompleted = Boolean((epHist && epHist.completed) || watchedPct >= 100);
                     const playable = buildPlayableEpisode(ep);
                     return (
                       <button
@@ -722,18 +749,26 @@ export default function DetailsView({
                             <div className="details-ep-plot" dir="auto">{ep.plot}</div>
                           )}
 
-                          {resumable && (
-                            <div className="details-ep-resume">
-                              ▶ Resume at {formatPlaybackTime(epProg.currentTime)}
+                          {isCompleted ? (
+                            <div className="details-ep-watched">
+                              ✓ Watched • 100%
                             </div>
-                          )}
+                          ) : resumable ? (
+                            <div className="details-ep-resume">
+                              ▶ Resume at {formatPlaybackTime(epProg.currentTime)} • {watchedPct}%
+                            </div>
+                          ) : watchedPct > 0 ? (
+                            <div className="details-ep-opened">
+                              Opened • {watchedPct}%
+                            </div>
+                          ) : null}
                         </div>
 
-                        {resumable && epProg.progressPercent > 0 && (
-                          <div className="details-ep-progress">
+                        {watchedPct > 0 && (
+                          <div className="details-ep-progress" data-watched-pct={watchedPct}>
                             <div
                               className="details-ep-progress-fill"
-                              style={{ width: epProg.progressPercent + '%' }}
+                              style={{ width: Math.min(100, watchedPct) + '%' }}
                             />
                           </div>
                         )}

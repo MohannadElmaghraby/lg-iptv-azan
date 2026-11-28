@@ -488,7 +488,7 @@ select {
 
 .progress-fill {
   height: 100%;
-  background-color: var(--gold-bright);
+  background: linear-gradient(90deg, #eab308 0%, #facc15 100%);
 }
 
 /* Panels & Forms */
@@ -1418,8 +1418,13 @@ select {
 .smarters-poster-sub {
   font-size: 13px;
   font-weight: 700;
-  color: #38bdf8;
+  color: #fde047;
   margin-top: 4px;
+}
+
+.smarters-poster-sub.watched {
+  color: #facc15;
+  font-weight: 800;
 }
 
 .smarters-poster-progress {
@@ -1427,14 +1432,14 @@ select {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 5px;
-  background-color: rgba(255, 255, 255, 0.2);
+  height: 6px;
+  background-color: rgba(255, 255, 255, 0.22);
   z-index: 4;
 }
 
 .smarters-poster-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #06b6d4 0%, #38bdf8 100%);
+  background: linear-gradient(90deg, #eab308 0%, #facc15 100%);
 }
 
 /* =====================================================================
@@ -2229,7 +2234,28 @@ select {
 .details-ep-resume {
   font-size: 16px;
   font-weight: 800;
-  color: #22d3ee;
+  color: #fde047;
+  margin-top: 8px;
+}
+
+.details-ep-watched {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 15px;
+  font-weight: 800;
+  color: #facc15;
+  background-color: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  border-radius: 999px;
+  padding: 3px 12px;
+  margin-top: 8px;
+}
+
+.details-ep-opened {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fde047;
+  opacity: 0.9;
   margin-top: 8px;
 }
 
@@ -2238,13 +2264,36 @@ select {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 5px;
-  background-color: rgba(255, 255, 255, 0.16);
+  height: 6px;
+  background-color: rgba(255, 255, 255, 0.18);
+  z-index: 3;
 }
 
 .details-ep-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #06b6d4 0%, #38bdf8 100%);
+  background: linear-gradient(90deg, #eab308 0%, #facc15 100%);
+}
+
+.details-poster-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 7px;
+  background-color: rgba(255, 255, 255, 0.22);
+  z-index: 4;
+}
+
+.details-poster-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #eab308 0%, #facc15 100%);
+}
+
+.details-meta-pill.watched {
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.5);
+  background-color: rgba(250, 204, 21, 0.14);
+  font-weight: 800;
 }
 
 /* Multi-Column Cast & Crew Portrait Cards (6 per row, wraps cleanly to 2+ rows) */

@@ -97,10 +97,19 @@ const MediaCard = React.memo(function MediaCard({
   const typeLabel =
     item.type === 'live' ? 'LIVE' : item.type === 'movies' ? 'MOVIE' : 'SERIES';
 
-  const progressPct =
-    showProgress && item.duration > 0
-      ? Math.min(99, Math.max(4, Math.round((item.currentTime / item.duration) * 100)))
-      : item.progressPercent || 0;
+  const isWatchedComplete = Boolean(
+    showProgress && (item.isWatchedComplete || Number(item.progressPercent) >= 100)
+  );
+
+  const progressPct = !showProgress
+    ? 0
+    : isWatchedComplete
+      ? 100
+      : Number(item.progressPercent) > 0
+        ? Math.min(100, Math.max(5, Math.round(Number(item.progressPercent))))
+        : item.duration > 0 && item.currentTime > 0
+          ? Math.min(99, Math.max(5, Math.round((item.currentTime / item.duration) * 100)))
+          : 0;
 
   const ratingNum =
     item.rating !== undefined &&
@@ -189,15 +198,23 @@ const MediaCard = React.memo(function MediaCard({
             <div className="smarters-poster-title media-title" dir="auto">
               {item.title}
             </div>
-            {showProgress && item.currentTime > 0 && (
-              <div className="smarters-poster-sub">
-                Resume at {formatPlaybackTime(item.currentTime)}
+            {showProgress && isWatchedComplete ? (
+              <div className="smarters-poster-sub watched">
+                ✓ Watched • 100%
               </div>
-            )}
+            ) : showProgress && item.currentTime > 0 ? (
+              <div className="smarters-poster-sub">
+                Resume at {formatPlaybackTime(item.currentTime)}{progressPct > 0 ? (' • ' + progressPct + '%') : ''}
+              </div>
+            ) : showProgress && progressPct > 0 ? (
+              <div className="smarters-poster-sub">
+                Opened • {progressPct}%
+              </div>
+            ) : null}
           </div>
 
           {showProgress && progressPct > 0 && (
-            <div className="smarters-poster-progress">
+            <div className="smarters-poster-progress" data-watched-pct={progressPct}>
               <div className="smarters-poster-progress-fill" style={{ width: progressPct + '%' }} />
             </div>
           )}
@@ -283,12 +300,16 @@ const MediaCard = React.memo(function MediaCard({
             {item.title}
           </div>
           <div className="media-group" dir="auto">
-            {showProgress && item.currentTime > 0
-              ? 'Resume at ' + formatPlaybackTime(item.currentTime) + (item.duration > 0 ? ' / ' + formatPlaybackTime(item.duration) : '')
-              : (item.group || 'General')}
+            {showProgress && isWatchedComplete
+              ? '✓ Watched • 100%'
+              : showProgress && item.currentTime > 0
+                ? 'Resume at ' + formatPlaybackTime(item.currentTime) + (progressPct > 0 ? ' • ' + progressPct + '%' : '')
+                : showProgress && progressPct > 0
+                  ? 'Opened • ' + progressPct + '%'
+                  : (item.group || 'General')}
           </div>
           {showProgress && progressPct > 0 && (
-            <div className="progress-track">
+            <div className="progress-track" data-watched-pct={progressPct}>
               <div className="progress-fill" style={{ width: progressPct + '%' }} />
             </div>
           )}

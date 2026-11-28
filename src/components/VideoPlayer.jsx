@@ -388,12 +388,54 @@ export default function VideoPlayer({
       if (isFinite(video.duration)) setDuration(video.duration);
     };
 
-    const onPlay = function () { setIsPlaying(true); setEpisodeEnded(false); };
+    let openedRecorded = false;
+    const emitProgress = function (completedFlag) {
+      if (!onSaveProgress || !item || item.type === 'live') return;
+      const dur = isFinite(video.duration) ? video.duration : 0;
+      const cur = completedFlag && dur > 0 ? dur : (video.currentTime || 0);
+      onSaveProgress({
+        id: item.id,
+        type: item.type,
+        title: item.title,
+        group: item.group,
+        logo: item.logo,
+        url: item.url,
+        currentTime: cur,
+        duration: dur,
+        completed: Boolean(completedFlag),
+        seriesId: item.seriesId,
+        seriesTitle: item.seriesTitle,
+        season: item.season,
+        episode: item.episode,
+        source: item.source,
+      });
+    };
+
+    const onPlay = function () {
+      setIsPlaying(true);
+      setEpisodeEnded(false);
+      if (!openedRecorded) {
+        openedRecorded = true;
+        emitProgress(false);
+      }
+    };
     const onPause = function () { setIsPlaying(false); };
     const onWaiting = function () { setIsBuffering(true); };
     const onCanPlay = function () { setIsBuffering(false); };
-    const onPlaying = function () { setIsBuffering(false); setIsPlaying(true); setEpisodeEnded(false); };
-    const onEnded = function () { setIsPlaying(false); setEpisodeEnded(true); };
+    const onPlaying = function () {
+      setIsBuffering(false);
+      setIsPlaying(true);
+      setEpisodeEnded(false);
+      if (!openedRecorded) {
+        openedRecorded = true;
+        emitProgress(false);
+      }
+    };
+    const onEnded = function () {
+      setIsPlaying(false);
+      setEpisodeEnded(true);
+      emitProgress(true);
+    };
     const onError = function () {
       setIsBuffering(false);
       if (!hlsRef.current) {

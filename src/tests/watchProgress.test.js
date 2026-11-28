@@ -7,6 +7,9 @@ import {
   removeWatchProgressById,
   clearAllWatchProgress,
   loadWatchProgress,
+  loadWatchHistory,
+  upsertWatchHistory,
+  findWatchHistoryForItem,
 } from '../utils/watchProgress.js';
 
 describe('Continue Watching Resume & Remove Logic', () => {
@@ -212,5 +215,110 @@ describe('Continue Watching Resume & Remove Logic', () => {
     const loaded = loadWatchProgress();
     expect(loaded.length).toBe(1);
     expect(loaded[0].id).toBe('xt_ep_5004');
+  });
+
+  it('tracks per-episode and per-movie watch history from 5% opened to 50% half to 100% watched', () => {
+    let hist = {};
+
+    // Ignores Live TV
+    hist = upsertWatchHistory(hist, {
+      id: 'live_1',
+      type: 'live',
+      title: 'Al Jazeera',
+      currentTime: 60,
+      duration: 0,
+    });
+    expect(Object.keys(hist).length).toBe(0);
+
+    // 1. Opening an episode briefly (0s) records 5% opened state
+    hist = upsertWatchHistory(hist, {
+      id: 'ep_1',
+      type: 'series',
+      seriesId: 100,
+      season: 1,
+      episode: 1,
+      url: 'http://example.com/s1e1.mp4',
+      title: 'Episode 1',
+      currentTime: 0,
+      duration: 2400,
+    });
+    expect(hist.ep_1.percent).toBe(5);
+    expect(hist.ep_1.completed).toBe(false);
+
+    // 2. Watching half of the episode maps to 50%
+    hist = upsertWatchHistory(hist, {
+      id: 'ep_1',
+      type: 'series',
+      seriesId: 100,
+      season: 1,
+      episode: 1,
+      url: 'http://example.com/s1e1.mp4',
+      currentTime: 1200,
+      duration: 2400,
+    });
+    expect(hist.ep_1.percent).toBe(50);
+    expect(hist.ep_1.completed).toBe(false);
+
+    // 3. Reopening briefly (<5s, e.g. before seek-to-resume finishes) preserves 50% instead of dropping to 5%
+    hist = upsertWatchHistory(hist, {
+      id: 'ep_1',
+      type: 'series',
+      seriesId: 100,
+      season: 1,
+      episode: 1,
+      url: 'http://example.com/s1e1.mp4',
+      currentTime: 1,
+      duration: 2400,
+    });
+    expect(hist.ep_1.percent).toBe(50);
+    expect(hist.ep_1.completed).toBe(false);
+
+    // 4. Watching >= 95% marks episode as 100% completed
+    hist = upsertWatchHistory(hist, {
+      id: 'ep_1',
+      type: 'series',
+      seriesId: 100,
+      season: 1,
+      episode: 1,
+      url: 'http://example.com/s1e1.mp4',
+      currentTime: 2300,
+      duration: 2400,
+    });
+    expect(hist.ep_1.percent).toBe(100);
+    expect(hist.ep_1.completed).toBe(true);
+
+    // 5. Watching a second episode of the same series keeps BOTH episodes in history independently
+    hist = upsertWatchHistory(hist, {
+      id: 'ep_2',
+      type: 'series',
+      seriesId: 100,
+      season: 1,
+      episode: 2,
+      url: 'http://example.com/s1e2.mp4',
+      currentTime: 1200,
+      duration: 2400,
+    });
+    expect(hist.ep_1.percent).toBe(100);
+    expect(hist.ep_2.percent).toBe(50);
+
+    // 6. Explicit video ended flag marks Movie as 100% completed even if duration is 0
+    hist = upsertWatchHistory(hist, {
+      id: 'movie_10',
+      type: 'movies',
+      url: 'http://example.com/movie10.mp4',
+      title: 'Inception',
+      currentTime: 0,
+      duration: 0,
+      completed: true,
+    });
+    expect(hist.movie_10.percent).toBe(100);
+    expect(hist.movie_10.completed).toBe(true);
+
+    // 7. Persisted to localStorage & lookup works by ID, URL, and seriesId+season+episode
+    const reloaded = loadWatchHistory();
+    expect(findWatchHistoryForItem(reloaded, { id: 'ep_1' }).percent).toBe(100);
+    expect(findWatchHistoryForItem(reloaded, { id: 'shifted_id', url: 'http://example.com/s1e2.mp4' }).percent).toBe(50);
+    expect(findWatchHistoryForItem(reloaded, { id: 'other_id', seriesId: '100', season: 1, episode: 1 }).percent).toBe(100);
+    expect(findWatchHistoryForItem(reloaded, { id: 'unwatched_ep' })).toBeNull();
   });
 });

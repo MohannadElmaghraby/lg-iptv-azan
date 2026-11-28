@@ -9,7 +9,11 @@ import {
   searchCatalog,
   sortCatalogItems,
 } from '../utils/search.js';
-import { findWatchProgressForItem, formatPlaybackTime } from '../utils/watchProgress.js';
+import {
+  findWatchProgressForItem,
+  findWatchHistoryForItem,
+  formatPlaybackTime,
+} from '../utils/watchProgress.js';
 import { formatCountdown, getNextPrayerInfo } from '../utils/azan.js';
 import { readStorage, writeStorage } from '../utils/storage.js';
 
@@ -64,6 +68,7 @@ const CategoryView = React.memo(function CategoryView({
   groups,
   favorites,
   continueWatching,
+  watchHistory,
   azanSettings,
   kidsTimer,
   loadingSource,
@@ -336,6 +341,26 @@ const CategoryView = React.memo(function CategoryView({
       const savedProg = !isContinue && !isLive
         ? findWatchProgressForItem(continueWatching, item)
         : null;
+      const movieHist = !isContinue && categoryType === 'movies'
+        ? findWatchHistoryForItem(watchHistory, item)
+        : null;
+
+      if (movieHist && movieHist.percent > 0) {
+        const isDone = Boolean(movieHist.completed || movieHist.percent >= 100);
+        const effectivePct = isDone ? 100 : movieHist.percent;
+        const cardItem = Object.assign({}, item, {
+          currentTime: !isDone && savedProg ? savedProg.currentTime : (!isDone && movieHist.currentTime >= 5 ? movieHist.currentTime : 0),
+          duration: (savedProg && savedProg.duration) || movieHist.duration || item.duration,
+          progressPercent: effectivePct,
+          isWatchedComplete: isDone,
+        });
+        return {
+          id: item.id,
+          cardItem,
+          showProgress: true,
+        };
+      }
+
       const cardItem = savedProg
         ? Object.assign({}, item, {
             currentTime: savedProg.currentTime,
@@ -349,7 +374,7 @@ const CategoryView = React.memo(function CategoryView({
         showProgress: isContinue || Boolean(savedProg),
       };
     });
-  }, [visibleSlice, selectedMenu, categoryType, continueWatching, items]);
+  }, [visibleSlice, selectedMenu, categoryType, continueWatching, watchHistory, items]);
 
   // Deferred batch expansion so ArrowDown focus highlight paints immediately without waiting for React to mount 25 new DOM nodes
   const scheduleLoadMoreItems = useCallback(function () {

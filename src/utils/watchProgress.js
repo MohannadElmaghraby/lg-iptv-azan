@@ -214,3 +214,118 @@ export function removeWatchProgressById(list, id) {
 export function clearAllWatchProgress() {
   return saveWatchProgressList([]);
 }
+
+// =========================================================================
+// Per-Episode & Per-Movie Watch History (5% opened -> 50% half -> 100% full)
+// Keeps a yellow watch progress bar on every opened/watched episode or movie
+// even after Continue Watching moves to a newer episode or completes (>=95%).
+// =========================================================================
+const WATCH_HISTORY_KEY = 'watched_history_v1';
+const MAX_HISTORY_ENTRIES = 500;
+
+export function loadWatchHistory() {
+  const raw = readStorage(WATCH_HISTORY_KEY, null);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+function saveWatchHistoryMap(map) {
+  const safe = map && typeof map === 'object' ? map : {};
+  const keys = Object.keys(safe);
+  if (keys.length > MAX_HISTORY_ENTRIES) {
+    keys.sort(function (a, b) {
+      return ((safe[b] && safe[b].updatedAt) || 0) - ((safe[a] && safe[a].updatedAt) || 0);
+    });
+    const trimmed = {};
+    for (let i = 0; i < MAX_HISTORY_ENTRIES; i += 1) {
+      trimmed[keys[i]] = safe[keys[i]];
+    }
+    writeStorage(WATCH_HISTORY_KEY, trimmed);
+    return trimmed;
+  }
+  writeStorage(WATCH_HISTORY_KEY, safe);
+  return safe;
+}
+
+export function upsertWatchHistory(currentMap, payload) {
+  if (!payload || !payload.id || payload.type === 'live') return currentMap || {};
+  const map = currentMap && typeof currentMap === 'object' ? currentMap : {};
+  const existing = map[payload.id];
+
+  const cur = Math.max(0, Number(payload.currentTime) || 0);
+  const dur = Math.max(0, Number(payload.duration) || 0);
+  const ratio = dur > 0 ? cur / dur : 0;
+  const completed = Boolean(payload.completed) || (dur > 0 && ratio >= COMPLETE_THRESHOLD_RATIO);
+
+  let percent = 5;
+  let isCompleted = completed;
+  if (completed) {
+    percent = 100;
+    isCompleted = true;
+  } else if (existing && existing.percent > 5 && cur < MIN_RESUME_SECONDS) {
+    // Don't reset a previously watched item back to 5% on an accidental brief open (<5s) or before resume seek completes
+    percent = existing.percent;
+    isCompleted = Boolean(existing.completed || percent >= 100);
+  } else if (dur > 0 && cur > 0) {
+    percent = Math.min(99, Math.max(5, Math.round(ratio * 100)));
+    isCompleted = false;
+  }
+
+  const nextEntry = {
+    id: payload.id,
+    type: payload.type || 'movies',
+    url: payload.url || (existing && existing.url) || '',
+    title: payload.title || (existing && existing.title) || '',
+    seriesId: payload.seriesId || (existing && existing.seriesId) || null,
+    season: payload.season || (existing && existing.season) || null,
+    episode: payload.episode || (existing && existing.episode) || null,
+    currentTime: Math.floor(cur),
+    duration: Math.floor(dur),
+    percent,
+    completed: isCompleted || percent >= 100,
+    updatedAt: Date.now(),
+  };
+
+  // Avoid unnecessary storage writes if nothing meaningful changed
+  if (
+    existing &&
+    existing.percent === nextEntry.percent &&
+    existing.completed === nextEntry.completed &&
+    Math.abs((existing.currentTime || 0) - nextEntry.currentTime) < 4
+  ) {
+    return map;
+  }
+
+  const nextMap = Object.assign({}, map, { [payload.id]: nextEntry });
+  return saveWatchHistoryMap(nextMap);
+}
+
+export function findWatchHistoryForItem(historyMap, item) {
+  if (!historyMap || typeof historyMap !== 'object' || !item) return null;
+
+  // 1. O(1) direct ID match
+  if (item.id && historyMap[item.id]) {
+    return historyMap[item.id];
+  }
+
+  // 2. Fallback by URL or Series+Season+Episode (handles M3U index shifts or Xtream episode re-indexing)
+  const keys = Object.keys(historyMap);
+  const itemUrl = item.url || '';
+  const hasEpCoords = Boolean(item.seriesId && item.season && item.episode);
+
+  for (let i = 0; i < keys.length; i += 1) {
+    const h = historyMap[keys[i]];
+    if (!h) continue;
+    if (itemUrl && h.url && h.url === itemUrl) return h;
+    if (
+      hasEpCoords &&
+      h.seriesId &&
+      String(h.seriesId) === String(item.seriesId) &&
+      Number(h.season) === Number(item.season) &&
+      Number(h.episode) === Number(item.episode)
+    ) {
+      return h;
+    }
+  }
+
+  return null;
+}
