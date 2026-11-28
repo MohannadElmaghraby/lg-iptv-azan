@@ -508,6 +508,7 @@ export default function App() {
   }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
 
   useEffect(function () {
+    if (playingItem) return;
     const scope =
       document.querySelector('[data-modal-scope="azan-overlay"]') ||
       document.querySelector('[data-modal-scope="kids-lock"]') ||
@@ -523,7 +524,7 @@ export default function App() {
       const list = getFocusableElements(scope);
       if (list.length > 0) focusElement(list[0]);
     }
-  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem]);
+  }, [activeAzanPrayer, kidsLocked, resumePromptEntry, seriesModalItem, detailsItem, playingItem]);
 
   const externalPauseReason = activeAzanPrayer
     ? 'azan'

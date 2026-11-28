@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { fetchXtreamVodInfo, fetchXtreamSeriesEpisodes } from '../utils/xtreamClient.js';
 import { fetchCastPhotos, getCachedPersonPhoto } from '../utils/castPhotos.js';
 import {
@@ -141,8 +141,38 @@ export default function DetailsView({
   const [posterErr, setPosterErr] = useState(false);
   const [backdropErr, setBackdropErr] = useState(false);
 
+  const primaryPlayBtnRef = useRef(null);
+  const pendingAutoPlayRef = useRef(false);
+  const userMovedFocusRef = useRef(false);
+
   const m3uPreparing = Boolean(needsM3uScan && m3uReadyId !== (item && item.id));
   const isLoadingDetails = loading || m3uPreparing;
+
+  // Always focus the primary Play / Resume button by default when opening a Series or Movie
+  useEffect(function () {
+    userMovedFocusRef.current = false;
+    pendingAutoPlayRef.current = false;
+    const focusPrimary = function () {
+      if (userMovedFocusRef.current) return;
+      if (primaryPlayBtnRef.current) {
+        try { primaryPlayBtnRef.current.focus(); } catch (e) { /* ignore */ }
+      }
+    };
+    focusPrimary();
+    const t = setTimeout(focusPrimary, 40);
+    return function () { clearTimeout(t); };
+  }, [item && item.id]);
+
+  // Ensure primary Play / Resume button keeps default focus once episodes finish loading (unless user already navigated elsewhere)
+  useEffect(function () {
+    if (!isLoadingDetails && !userMovedFocusRef.current && primaryPlayBtnRef.current) {
+      const root = document.querySelector('[data-modal-scope="details-page"]');
+      const active = document.activeElement;
+      if (!active || active === document.body || !root || !root.contains(active) || active === primaryPlayBtnRef.current) {
+        try { primaryPlayBtnRef.current.focus(); } catch (e) { /* ignore */ }
+      }
+    }
+  }, [isLoadingDetails]);
 
   // Fetch rich metadata (Plot, Cast, Director, Genre, Release Date, Duration, Seasons/Episodes)
   useEffect(function () {
@@ -358,6 +388,7 @@ export default function DetailsView({
   const handlePrimaryPlay = function () {
     const queue = isSeries ? allPlayableEpisodes : [];
     if (savedProgress) {
+      pendingAutoPlayRef.current = false;
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
           url: savedProgress.url || item.url,
@@ -370,7 +401,10 @@ export default function DetailsView({
     }
     if (isSeries) {
       if (firstEpisode) {
+        pendingAutoPlayRef.current = false;
         onPlayDirect(buildPlayableEpisode(firstEpisode), 0, queue);
+      } else if (isLoadingDetails) {
+        pendingAutoPlayRef.current = true;
       } else if (item.url) {
         onPlayDirect(item, 0, queue);
       }
@@ -378,6 +412,14 @@ export default function DetailsView({
       onPlayDirect(item, 0, []);
     }
   };
+
+  // If the user pressed OK on the Play button while episodes were still loading, launch Episode 1 immediately once loaded
+  useEffect(function () {
+    if (pendingAutoPlayRef.current && !isLoadingDetails && isSeries && firstEpisode) {
+      pendingAutoPlayRef.current = false;
+      onPlayDirect(buildPlayableEpisode(firstEpisode), 0, allPlayableEpisodes);
+    }
+  }, [isLoadingDetails, isSeries, firstEpisode]);
 
   const handleStartOver = function () {
     const queue = isSeries ? allPlayableEpisodes : [];
@@ -410,7 +452,15 @@ export default function DetailsView({
   const totalCastCount = directorNames.length + castNames.length;
 
   return (
-    <div className="details-page" data-modal-scope="details-page">
+    <div
+      className="details-page"
+      data-modal-scope="details-page"
+      onFocusCapture={function (e) {
+        if (primaryPlayBtnRef.current && e.target !== primaryPlayBtnRef.current) {
+          userMovedFocusRef.current = true;
+        }
+      }}
+    >
       {/* Subtle Fullscreen Backdrop */}
       {backdropUrl && (
         <img
@@ -522,11 +572,11 @@ export default function DetailsView({
             {/* Action Buttons */}
             <div className="details-actions">
               <button
+                ref={primaryPlayBtnRef}
                 type="button"
                 data-focusable="true"
                 className="details-btn-primary"
                 onClick={handlePrimaryPlay}
-                disabled={isSeries && isXtreamSeries && loading && !savedProgress}
               >
                 {primaryBtnLabel}
               </button>
