@@ -764,10 +764,15 @@ select {
   position: absolute;
   left: 8%;
   right: 8%;
-  bottom: 145px;
+  bottom: 92px;
   text-align: center;
   pointer-events: none;
-  z-index: 12;
+  z-index: 25;
+  transition: bottom 0.16s ease;
+}
+
+.player-subtitle-box.osd-open {
+  bottom: 185px;
 }
 
 .player-subtitle-cue {
@@ -1556,10 +1561,12 @@ select {
   left: 0;
   right: 0;
   bottom: 0;
+  padding: 0;
+  background: none;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  z-index: 15;
+  z-index: 20;
   pointer-events: none;
 }
 
@@ -1567,9 +1574,10 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 26px 38px 42px 38px;
-  background: linear-gradient(180deg, rgba(4, 7, 14, 0.92) 0%, rgba(4, 7, 14, 0.55) 65%, rgba(4, 7, 14, 0) 100%);
+  padding: 22px 38px 26px 38px;
+  background: linear-gradient(180deg, rgba(4, 7, 14, 0.54) 0%, rgba(4, 7, 14, 0.22) 62%, rgba(4, 7, 14, 0) 100%);
   pointer-events: auto;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92);
 }
 
 .smarters-bottom-controls {
@@ -1606,11 +1614,12 @@ select {
   padding: 0 20px;
   margin: 0 10px;
   border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.22);
-  background-color: rgba(15, 23, 42, 0.86);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background-color: rgba(15, 23, 42, 0.56);
   color: #f8fafc;
   font-size: 18px;
   font-weight: 800;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }
@@ -1621,7 +1630,7 @@ select {
   height: 68px;
   padding: 0;
   font-size: 28px;
-  background: linear-gradient(145deg, #0ea5e9 0%, #0284c7 100%);
+  background: linear-gradient(145deg, rgba(14, 165, 233, 0.88) 0%, rgba(2, 132, 199, 0.88) 100%);
   border: 3px solid #7dd3fc;
   color: #ffffff;
   box-shadow: 0 0 22px rgba(14, 165, 233, 0.55);
@@ -1631,29 +1640,30 @@ select {
 .smarters-transport-btn:focus {
   outline: none;
   border-color: #22d3ee;
-  background-color: rgba(14, 116, 144, 0.92);
+  background-color: rgba(14, 116, 144, 0.88);
   transform: scale(1.07);
   box-shadow: 0 0 22px rgba(34, 211, 238, 0.55);
 }
 
 .smarters-player-bottom {
-  padding: 46px 40px 26px 40px;
-  background: linear-gradient(0deg, rgba(4, 7, 14, 0.96) 0%, rgba(4, 7, 14, 0.78) 62%, rgba(4, 7, 14, 0) 100%);
+  padding: 22px 40px 20px 40px;
+  background: linear-gradient(0deg, rgba(4, 7, 14, 0.58) 0%, rgba(4, 7, 14, 0.26) 58%, rgba(4, 7, 14, 0) 100%);
   pointer-events: auto;
 }
 
 .smarters-seek-row {
   display: flex;
   align-items: center;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 
 .smarters-time-text {
   font-size: 18px;
   font-weight: 800;
-  color: #e2e8f0;
+  color: #f8fafc;
   min-width: 78px;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
 }
 
 .smarters-seek-bar {
@@ -1662,7 +1672,7 @@ select {
   height: 10px;
   margin: 0 18px;
   border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.28);
   cursor: pointer;
 }
 
@@ -1692,11 +1702,12 @@ select {
   padding: 9px 16px;
   margin-left: 10px;
   border-radius: 10px;
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  background-color: rgba(12, 18, 30, 0.78);
-  color: #f1f5f9;
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  background-color: rgba(12, 18, 30, 0.54);
+  color: #f8fafc;
   font-size: 15px;
   font-weight: 700;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
 }
@@ -1717,8 +1728,8 @@ select {
 }
 
 .smarters-osd-pill.danger {
-  border-color: rgba(239, 68, 68, 0.45);
-  background-color: rgba(127, 29, 29, 0.65);
+  border-color: rgba(239, 68, 68, 0.55);
+  background-color: rgba(127, 29, 29, 0.58);
 }
 
 /* =====================================================================

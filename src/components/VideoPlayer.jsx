@@ -980,7 +980,7 @@ export default function VideoPlayer({
 
       {/* High-contrast OLED Subtitles / Captions (CC) Overlay */}
       {selectedSubtitle !== -1 && activeCueText && (
-        <div className="player-subtitle-box">
+        <div className={'player-subtitle-box' + (showOsd ? ' osd-open' : '')}>
           <div className="player-subtitle-cue" dir="auto">
             {activeCueText}
           </div>
@@ -1143,7 +1143,7 @@ export default function VideoPlayer({
                 alignSelf: 'flex-end',
                 marginRight: 38,
                 width: 430,
-                backgroundColor: 'rgba(8, 13, 24, 0.96)',
+                backgroundColor: 'rgba(8, 13, 24, 0.66)',
                 border: '2px solid rgba(34, 211, 238, 0.45)',
                 pointerEvents: 'auto',
               }}
