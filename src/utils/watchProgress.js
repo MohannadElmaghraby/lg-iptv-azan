@@ -211,6 +211,20 @@ export function removeWatchProgressById(list, id) {
   return saveWatchProgressList(next);
 }
 
+export function removeWatchProgressForEntry(list, entry) {
+  if (!entry) return Array.isArray(list) ? list : [];
+  const safeList = Array.isArray(list) ? list : [];
+  const seriesKey = getSeriesGroupKey(entry);
+  const next = safeList.filter(function (item) {
+    if (!item) return false;
+    if (entry.id && item.id === entry.id) return false;
+    if (entry.url && item.url && item.url === entry.url) return false;
+    if (seriesKey && isSameSeriesEntry(item, seriesKey)) return false;
+    return true;
+  });
+  return saveWatchProgressList(next);
+}
+
 export function clearAllWatchProgress() {
   return saveWatchProgressList([]);
 }
@@ -328,4 +342,38 @@ export function findWatchHistoryForItem(historyMap, item) {
   }
 
   return null;
+}
+
+export function resetWatchHistoryForItem(currentMap, item) {
+  if (!currentMap || typeof currentMap !== 'object' || !item) return currentMap || {};
+  const keys = Object.keys(currentMap);
+  const itemUrl = item.url || '';
+  const hasEpCoords = Boolean(item.seriesId && item.season && item.episode);
+  let changed = false;
+  const nextMap = Object.assign({}, currentMap);
+
+  for (let i = 0; i < keys.length; i += 1) {
+    const k = keys[i];
+    const h = nextMap[k];
+    if (!h) continue;
+    const isMatch =
+      (item.id && k === item.id) ||
+      (itemUrl && h.url && h.url === itemUrl) ||
+      (hasEpCoords &&
+        h.seriesId &&
+        String(h.seriesId) === String(item.seriesId) &&
+        Number(h.season) === Number(item.season) &&
+        Number(h.episode) === Number(item.episode));
+    if (isMatch) {
+      nextMap[k] = Object.assign({}, h, {
+        currentTime: 0,
+        percent: 5,
+        completed: false,
+        updatedAt: Date.now(),
+      });
+      changed = true;
+    }
+  }
+
+  return changed ? saveWatchHistoryMap(nextMap) : currentMap;
 }

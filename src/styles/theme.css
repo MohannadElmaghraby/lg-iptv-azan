@@ -448,7 +448,7 @@ select {
   top: 8px;
   right: 8px;
   display: flex;
-  z-index: 3;
+  z-index: 10;
 }
 
 .card-icon-btn {
@@ -475,6 +475,32 @@ select {
 .card-icon-btn.remove-btn {
   color: #fca5a5;
   border-color: rgba(239, 68, 68, 0.45);
+}
+
+.card-remove-footer-btn {
+  position: relative;
+  z-index: 12;
+  width: 100%;
+  height: 40px;
+  margin-top: 8px;
+  border-radius: 10px;
+  border: 2px solid rgba(239, 68, 68, 0.45);
+  background-color: rgba(127, 29, 29, 0.45);
+  color: #fecaca;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.card-remove-footer-btn:hover,
+.card-remove-footer-btn:focus {
+  outline: none;
+  background-color: rgba(220, 38, 38, 0.85);
+  border-color: #fca5a5;
+  color: #ffffff;
 }
 
 .progress-track {
@@ -2122,6 +2148,19 @@ select {
   background-color: rgba(14, 116, 144, 0.65);
   color: #ffffff;
   transform: scale(1.04);
+}
+
+.details-btn-danger {
+  border-color: rgba(239, 68, 68, 0.5);
+  background-color: rgba(127, 29, 29, 0.42);
+  color: #fecaca;
+}
+
+.details-btn-danger:hover,
+.details-btn-danger:focus {
+  border-color: #fca5a5;
+  background-color: rgba(220, 38, 38, 0.85);
+  color: #ffffff;
 }
 
 /* Series / Movie Bottom Tabbed Section (Episodes | Cast & Crew) */

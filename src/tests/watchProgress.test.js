@@ -5,11 +5,13 @@ import {
   findWatchProgressForItem,
   isResumableProgress,
   removeWatchProgressById,
+  removeWatchProgressForEntry,
   clearAllWatchProgress,
   loadWatchProgress,
   loadWatchHistory,
   upsertWatchHistory,
   findWatchHistoryForItem,
+  resetWatchHistoryForItem,
 } from '../utils/watchProgress.js';
 
 describe('Continue Watching Resume & Remove Logic', () => {
@@ -320,5 +322,42 @@ describe('Continue Watching Resume & Remove Logic', () => {
     expect(findWatchHistoryForItem(reloaded, { id: 'shifted_id', url: 'http://example.com/s1e2.mp4' }).percent).toBe(50);
     expect(findWatchHistoryForItem(reloaded, { id: 'other_id', seriesId: '100', season: 1, episode: 1 }).percent).toBe(100);
     expect(findWatchHistoryForItem(reloaded, { id: 'unwatched_ep' })).toBeNull();
+  });
+
+  it('resets old progress when starting over so exiting early never shows stale resume time', () => {
+    let list = [];
+    let hist = {};
+
+    const entry = {
+      id: 'movie_55',
+      type: 'movies',
+      title: 'Inception',
+      url: 'http://example.com/inception.mp4',
+      currentTime: 2700,
+      duration: 5400,
+    };
+    list = upsertWatchProgress(list, entry);
+    hist = upsertWatchHistory(hist, entry);
+    expect(list.length).toBe(1);
+    expect(list[0].currentTime).toBe(2700);
+    expect(hist.movie_55.percent).toBe(50);
+
+    // User clicks Start Over -> old progress is cleared and history reset to 5% opened
+    list = removeWatchProgressForEntry(list, list[0]);
+    hist = resetWatchHistoryForItem(hist, entry);
+    expect(list.length).toBe(0);
+    expect(hist.movie_55.percent).toBe(5);
+    expect(hist.movie_55.currentTime).toBe(0);
+
+    // If user watches 2s (<5s) and exits, stale 2700s resume does NOT reappear
+    list = upsertWatchProgress(list, Object.assign({}, entry, { currentTime: 2 }));
+    expect(list.length).toBe(0);
+
+    // If user watches 20s and exits, NEW progress (20s) is saved cleanly
+    list = upsertWatchProgress(list, Object.assign({}, entry, { currentTime: 20 }));
+    hist = upsertWatchHistory(hist, Object.assign({}, entry, { currentTime: 20 }));
+    expect(list.length).toBe(1);
+    expect(list[0].currentTime).toBe(20);
+    expect(hist.movie_55.currentTime).toBe(20);
   });
 });

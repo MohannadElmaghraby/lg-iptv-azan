@@ -122,37 +122,20 @@ const MediaCard = React.memo(function MediaCard({
   if (posterWall) {
     return (
       <div className="smarters-poster-wrap">
-        {/* Non-D-pad-focusable visual badges: gold star only when favorited, remove only in Continue Watching */}
-        {(isFavorite || onRemoveProgress) && (
+        {/* Non-D-pad-focusable gold star badge when favorited */}
+        {isFavorite && (
           <div className="card-action-overlay">
-            {isFavorite && (
-              <span
-                className="card-icon-btn starred"
-                onClick={function (e) {
-                  e.stopPropagation();
-                  if (onToggleFavorite) onToggleFavorite(item);
-                }}
-                title="Favorited (Hold OK to toggle)"
-                aria-hidden="true"
-              >
-                ★
-              </span>
-            )}
-            {onRemoveProgress && (
-              <button
-                type="button"
-                tabIndex={-1}
-                className="card-icon-btn remove-btn"
-                onClick={function (e) {
-                  e.stopPropagation();
-                  onRemoveProgress(item.id);
-                }}
-                aria-label={'Remove ' + item.title + ' from Continue Watching'}
-                title="Remove from Continue Watching"
-              >
-                ✕
-              </button>
-            )}
+            <span
+              className="card-icon-btn starred"
+              onClick={function (e) {
+                e.stopPropagation();
+                if (onToggleFavorite) onToggleFavorite(item);
+              }}
+              title="Favorited (Hold OK to toggle)"
+              aria-hidden="true"
+            >
+              ★
+            </span>
           </div>
         )}
 
@@ -219,42 +202,41 @@ const MediaCard = React.memo(function MediaCard({
             </div>
           )}
         </button>
+
+        {onRemoveProgress && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="card-remove-footer-btn"
+            onClick={function (e) {
+              e.stopPropagation();
+              onRemoveProgress(item.id);
+            }}
+            aria-label={'Remove ' + item.title + ' from Continue Watching'}
+            title="Remove from Continue Watching"
+          >
+            ✕ Remove
+          </button>
+        )}
       </div>
     );
   }
 
   return (
     <div className="media-card-wrap">
-      {(isFavorite || onRemoveProgress) && (
+      {isFavorite && (
         <div className="card-action-overlay">
-          {isFavorite && (
-            <span
-              className="card-icon-btn starred"
-              onClick={function (e) {
-                e.stopPropagation();
-                if (onToggleFavorite) onToggleFavorite(item);
-              }}
-              title="Favorited (Hold OK to toggle)"
-              aria-hidden="true"
-            >
-              ★
-            </span>
-          )}
-          {onRemoveProgress && (
-            <button
-              type="button"
-              tabIndex={-1}
-              className="card-icon-btn remove-btn"
-              onClick={function (e) {
-                e.stopPropagation();
-                onRemoveProgress(item.id);
-              }}
-              aria-label={'Remove ' + item.title + ' from Continue Watching'}
-              title="Remove from Continue Watching"
-            >
-              ✕
-            </button>
-          )}
+          <span
+            className="card-icon-btn starred"
+            onClick={function (e) {
+              e.stopPropagation();
+              if (onToggleFavorite) onToggleFavorite(item);
+            }}
+            title="Favorited (Hold OK to toggle)"
+            aria-hidden="true"
+          >
+            ★
+          </span>
         </div>
       )}
 
@@ -315,6 +297,22 @@ const MediaCard = React.memo(function MediaCard({
           )}
         </div>
       </button>
+
+      {onRemoveProgress && (
+        <button
+          type="button"
+          tabIndex={-1}
+          className="card-remove-footer-btn"
+          onClick={function (e) {
+            e.stopPropagation();
+            onRemoveProgress(item.id);
+          }}
+          aria-label={'Remove ' + item.title + ' from Continue Watching'}
+          title="Remove from Continue Watching"
+        >
+          ✕ Remove
+        </button>
+      )}
     </div>
   );
 });

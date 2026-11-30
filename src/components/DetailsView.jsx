@@ -124,6 +124,8 @@ export default function DetailsView({
   onToggleFavorite,
   onPlayDirect,
   onSelectEpisode,
+  onResetProgress,
+  onRemoveContinue,
   onBack,
 }) {
   const isSeries = Boolean(item && item.type === 'series');
@@ -425,11 +427,17 @@ export default function DetailsView({
 
   const handleStartOver = function () {
     const queue = isSeries ? allPlayableEpisodes : [];
+    const targetToReset = savedProgress || item;
+    if (onResetProgress && targetToReset) {
+      onResetProgress(targetToReset);
+    }
     if (savedProgress && savedProgress.url) {
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
           url: savedProgress.url,
           logo: posterUrl || item.logo || savedProgress.logo,
+          currentTime: 0,
+          progressPercent: 0,
         }),
         0,
         queue
@@ -611,6 +619,22 @@ export default function DetailsView({
                   onClick={handleStartOver}
                 >
                   ↺ Start Over
+                </button>
+              )}
+
+              {savedProgress && onRemoveContinue && (
+                <button
+                  type="button"
+                  data-focusable="true"
+                  className="details-btn-secondary details-btn-danger"
+                  onClick={function () {
+                    onRemoveContinue(savedProgress);
+                    if (primaryPlayBtnRef.current) {
+                      try { primaryPlayBtnRef.current.focus(); } catch (e) { /* ignore */ }
+                    }
+                  }}
+                >
+                  ✕ Remove Continue
                 </button>
               )}
 

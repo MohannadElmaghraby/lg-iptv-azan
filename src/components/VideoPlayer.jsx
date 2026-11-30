@@ -372,27 +372,38 @@ export default function VideoPlayer({
       startNativePlayback(url);
     }
 
+    let lastKnownTime = 0;
+    let lastKnownDur = 0;
+
     const onLoadedMeta = function () {
       if (!initialSeekDoneRef.current && startSeconds > 0 && item.type !== 'live') {
         try {
           video.currentTime = startSeconds;
+          lastKnownTime = startSeconds;
         } catch (e) { /* ignore */ }
         initialSeekDoneRef.current = true;
       }
-      setDuration(isFinite(video.duration) ? video.duration : 0);
+      const d = isFinite(video.duration) ? video.duration : 0;
+      if (d > 0) lastKnownDur = d;
+      setDuration(d);
       refreshTracks();
     };
 
     const onTimeUpdate = function () {
-      setCurrentTime(video.currentTime || 0);
-      if (isFinite(video.duration)) setDuration(video.duration);
+      const cur = video.currentTime || 0;
+      const d = isFinite(video.duration) ? video.duration : 0;
+      if (cur > 0) lastKnownTime = cur;
+      if (d > 0) lastKnownDur = d;
+      setCurrentTime(cur);
+      if (d > 0) setDuration(d);
     };
 
     let openedRecorded = false;
     const emitProgress = function (completedFlag) {
       if (!onSaveProgress || !item || item.type === 'live') return;
-      const dur = isFinite(video.duration) ? video.duration : 0;
-      const cur = completedFlag && dur > 0 ? dur : (video.currentTime || 0);
+      const dur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
+      const liveCur = video.currentTime || 0;
+      const cur = completedFlag && dur > 0 ? dur : (liveCur > 0 ? liveCur : lastKnownTime);
       onSaveProgress({
         id: item.id,
         type: item.type,
@@ -419,7 +430,13 @@ export default function VideoPlayer({
         emitProgress(false);
       }
     };
-    const onPause = function () { setIsPlaying(false); };
+    const onPause = function () {
+      setIsPlaying(false);
+      const cur = video.currentTime || lastKnownTime;
+      if (cur >= 5) {
+        emitProgress(false);
+      }
+    };
     const onWaiting = function () { setIsBuffering(true); };
     const onCanPlay = function () { setIsBuffering(false); };
     const onPlaying = function () {
@@ -458,6 +475,8 @@ export default function VideoPlayer({
 
     return function () {
       if (onSaveProgress && item.type !== 'live') {
+        const finalDur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
+        const finalCur = (video.currentTime && video.currentTime > 0) ? video.currentTime : lastKnownTime;
         onSaveProgress({
           id: item.id,
           type: item.type,
@@ -465,8 +484,8 @@ export default function VideoPlayer({
           group: item.group,
           logo: item.logo,
           url: item.url,
-          currentTime: video.currentTime || 0,
-          duration: isFinite(video.duration) ? video.duration : 0,
+          currentTime: finalCur,
+          duration: finalDur,
           seriesId: item.seriesId,
           seriesTitle: item.seriesTitle,
           season: item.season,

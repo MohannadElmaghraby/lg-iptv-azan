@@ -29,9 +29,11 @@ import {
   findWatchProgressForItem,
   isResumableProgress,
   removeWatchProgressById,
+  removeWatchProgressForEntry,
   clearAllWatchProgress,
   loadWatchHistory,
   upsertWatchHistory,
+  resetWatchHistoryForItem,
 } from './utils/watchProgress.js';
 import {
   loadAzanSettings,
@@ -370,6 +372,22 @@ export default function App() {
   const handleRemoveContinueItem = useCallback(function (id) {
     setWatchProgress(function (prev) {
       return removeWatchProgressById(prev, id);
+    });
+  }, []);
+
+  const handleRemoveContinueEntry = useCallback(function (entry) {
+    setWatchProgress(function (prev) {
+      return removeWatchProgressForEntry(prev, entry);
+    });
+  }, []);
+
+  const handleResetProgress = useCallback(function (entry) {
+    if (!entry) return;
+    setWatchProgress(function (prev) {
+      return removeWatchProgressForEntry(prev, entry);
+    });
+    setWatchHistory(function (prev) {
+      return resetWatchHistoryForItem(prev, entry);
     });
   }, []);
 
@@ -784,6 +802,8 @@ export default function App() {
           onSelectEpisode={function (ep, savedProg, episodeQueue) {
             startPlayback(ep, savedProg ? (savedProg.currentTime || 0) : 0, episodeQueue || []);
           }}
+          onResetProgress={handleResetProgress}
+          onRemoveContinue={handleRemoveContinueEntry}
           onBack={function () { setDetailsItem(null); }}
         />
       )}
@@ -851,7 +871,12 @@ export default function App() {
         }}
         onStartOver={function (entry) {
           setResumePromptEntry(null);
-          startPlayback(entry, 0, entry._episodeQueue);
+          handleResetProgress(entry);
+          startPlayback(
+            Object.assign({}, entry, { currentTime: 0, progressPercent: 0 }),
+            0,
+            entry._episodeQueue
+          );
         }}
         onClose={function () { setResumePromptEntry(null); }}
       />
