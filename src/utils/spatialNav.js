@@ -223,8 +223,34 @@ export function findNextFocusable(currentEl, direction, scopeRoot, options) {
 
         if (direction === 'up') {
           if (idx - cols >= 0) return cards[idx - cols];
-          if (isRepeat || col < Math.max(1, cols - 2)) {
+          if (isRepeat) {
             return null;
+          }
+          // Tapping UP from ANY column of Row 1 inside a category workspace (.smarters-main)
+          // should move directly to header/search controls above the grid rather than jumping sideways into the sidebar.
+          let mainPane = grid.parentElement;
+          while (mainPane && mainPane !== document.body) {
+            if (mainPane.classList && mainPane.classList.contains('smarters-main')) break;
+            mainPane = mainPane.parentElement;
+          }
+          if (mainPane && mainPane !== document.body) {
+            const curRect = currentEl.getBoundingClientRect();
+            const cx = curRect.left + curRect.width / 2;
+            const paneFocusables = getFocusableElements(mainPane);
+            let bestHeader = null;
+            let bestDist = Infinity;
+            for (let h = 0; h < paneFocusables.length; h += 1) {
+              const cand = paneFocusables[h];
+              if (grid.contains(cand)) continue;
+              const hr = cand.getBoundingClientRect();
+              if (hr.bottom > curRect.top + 8) continue;
+              const dist = Math.abs((hr.left + hr.width / 2) - cx) + Math.abs(curRect.top - hr.bottom) * 0.5;
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestHeader = cand;
+              }
+            }
+            if (bestHeader) return bestHeader;
           }
         }
 
