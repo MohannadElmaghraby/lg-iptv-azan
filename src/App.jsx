@@ -403,9 +403,26 @@ export default function App() {
     setPlayingItem(item);
   }, []);
 
+  const lastDetailsOpenerRef = useRef(null);
+
+  const captureDetailsOpener = function (item) {
+    const active = document.activeElement;
+    const itemId = (item && item.id) ? String(item.id) : '';
+    const matchesActive = Boolean(
+      active &&
+      active !== document.body &&
+      (!itemId || (active.getAttribute && active.getAttribute('data-item-id') === itemId))
+    );
+    lastDetailsOpenerRef.current = {
+      el: matchesActive ? active : null,
+      itemId,
+    };
+  };
+
   const handleSelectItem = useCallback(function (item) {
     if (!item) return;
     if (item.type === 'movies' || item.type === 'series' || item.isSeriesContainer) {
+      captureDetailsOpener(item);
       setDetailsItem(item);
       return;
     }
@@ -425,6 +442,7 @@ export default function App() {
     }
     // If clicking a Movie or Series from Continue Watching, open the full Details page (with Resume right at the top!)
     if (entry && (entry.type === 'movies' || entry.type === 'series')) {
+      captureDetailsOpener(entry);
       const curCat = catalogRef.current;
       const matchedCatalogItem =
         (entry.seriesId && curCat.series.find(function (s) { return String(s.seriesId) === String(entry.seriesId); })) ||
@@ -584,7 +602,12 @@ export default function App() {
     return function () { window.removeEventListener('keydown', onKeyDown); };
   }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
 
+  const prevDetailsItemRef = useRef(null);
+
   useEffect(function () {
+    const justClosedDetails = Boolean(prevDetailsItemRef.current && !detailsItem);
+    prevDetailsItemRef.current = detailsItem;
+
     if (playingItem) return;
     const scope =
       document.querySelector('[data-modal-scope="azan-overlay"]') ||
@@ -602,6 +625,33 @@ export default function App() {
       const list = getFocusableElements(scope);
       if (list.length > 0) focusElement(list[0]);
       return;
+    }
+
+    // Returning from Movie/Series Details -> restore exact focus to the card that opened it (preserving scroll position!)
+    if (justClosedDetails && lastDetailsOpenerRef.current) {
+      const saved = lastDetailsOpenerRef.current;
+      lastDetailsOpenerRef.current = null;
+      let target = null;
+      if (saved.el && document.contains(saved.el)) {
+        target = saved.el;
+      } else if (saved.itemId) {
+        const cards = document.querySelectorAll('[data-item-id]');
+        for (let i = 0; i < cards.length; i += 1) {
+          if (cards[i].getAttribute('data-item-id') === String(saved.itemId)) {
+            target = cards[i];
+            break;
+          }
+        }
+      }
+      if (!target) {
+        target =
+          document.querySelector('.smarters-poster-card, .media-card') ||
+          document.querySelector('.smarters-cat-row.active');
+      }
+      if (target) {
+        focusElement(target);
+        return;
+      }
     }
 
     // When on Home Screen with no overlays open, auto-highlight the first main content tile (Live TV)
