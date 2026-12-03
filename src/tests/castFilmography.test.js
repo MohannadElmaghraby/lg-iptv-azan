@@ -70,4 +70,38 @@ describe('Cast & Crew Case-Insensitive Filmography Matching', () => {
     );
     expect(matched.map((m) => m.id)).toEqual(['m2']);
   });
+
+  it('runs non-blocking chunked async matching across large catalogs accurately', async () => {
+    const {
+      findLocalCatalogItemsByPersonAsync,
+      matchFilmographyTitlesToCatalogAsync,
+    } = await import('../utils/castFilmography.js');
+
+    const bigSeries = [];
+    for (let i = 0; i < 2000; i += 1) {
+      bigSeries.push({
+        id: 'sr_' + i,
+        type: 'series',
+        title: 'Series ' + i,
+        cast: i === 1500 ? 'MONA ZAKI, Ahmed Helmy' : 'Other Actor ' + i,
+        director: '',
+        addedAt: i,
+      });
+    }
+
+    const found = await findLocalCatalogItemsByPersonAsync(bigSeries, 'mona zaki', () => false);
+    expect(found.map((s) => s.id)).toEqual(['sr_1500']);
+
+    const bigMovies = [
+      { id: 'mv_1', type: 'movies', title: 'AR | الصندوق الاسود (2020) HD', addedAt: 100 },
+      { id: 'mv_2', type: 'movies', title: 'EN | Random Movie', addedAt: 90 },
+    ];
+    const crossMatched = await matchFilmographyTitlesToCatalogAsync(
+      bigMovies,
+      ['الصندوق الأسود'],
+      {},
+      () => false
+    );
+    expect(crossMatched.map((m) => m.id)).toEqual(['mv_1']);
+  });
 });

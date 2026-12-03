@@ -126,15 +126,21 @@ export function rememberMovieCredits(item, info) {
   writeStorage(VOD_CAST_CACHE_KEY, cache);
 }
 
+function hasNonAscii(str) {
+  return /[^\x00-\x7F]/.test(str || '');
+}
+
 /**
  * Instantly find all Movies or Series in the local IPTV catalog matching a person's name
  * (case-insensitive + Arabic normalized) across cast & director fields + cached VOD credits.
+ * Uses a fast substring pre-filter so non-matching items skip heavy regex normalization.
  */
 export function findLocalCatalogItemsByPerson(catalogItems, personName) {
   if (!Array.isArray(catalogItems) || catalogItems.length === 0) return [];
   const normTarget = normalizePersonName(personName);
   if (!normTarget) return [];
 
+  const asciiPreToken = !hasNonAscii(normTarget) ? normTarget.split(' ')[0] : '';
   const vodCache = getVodCastCache();
   const seen = Object.create(null);
   const matches = [];
@@ -146,6 +152,14 @@ export function findLocalCatalogItemsByPerson(catalogItems, personName) {
     const cached = vodCache[it.id];
     const castField = it.cast || (cached && cached.cast) || '';
     const directorField = it.director || (cached && cached.director) || '';
+    if (!castField && !directorField) continue;
+
+    // Ultra-fast pre-check for Latin names: skip 99%+ of non-matching items before regex/split
+    if (asciiPreToken) {
+      const castHit = castField && String(castField).toLowerCase().indexOf(asciiPreToken) !== -1;
+      const dirHit = directorField && String(directorField).toLowerCase().indexOf(asciiPreToken) !== -1;
+      if (!castHit && !dirHit) continue;
+    }
 
     if (
       (castField && personMatchesField(normTarget, castField)) ||
@@ -160,6 +174,73 @@ export function findLocalCatalogItemsByPerson(catalogItems, personName) {
     return (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0);
   });
   return matches;
+}
+
+/**
+ * Non-blocking chunked version of findLocalCatalogItemsByPerson so LG webOS 4.0 paints
+ * the loading spinner immediately and never freezes the UI thread on 15k+ catalogs.
+ */
+export function findLocalCatalogItemsByPersonAsync(catalogItems, personName, isCancelled) {
+  return new Promise(function (resolve) {
+    if (!Array.isArray(catalogItems) || catalogItems.length === 0) {
+      resolve([]);
+      return;
+    }
+    const normTarget = normalizePersonName(personName);
+    if (!normTarget) {
+      resolve([]);
+      return;
+    }
+
+    const asciiPreToken = !hasNonAscii(normTarget) ? normTarget.split(' ')[0] : '';
+    const vodCache = getVodCastCache();
+    const seen = Object.create(null);
+    const matches = [];
+    const CHUNK = 800;
+    let idx = 0;
+
+    function step() {
+      if (isCancelled && isCancelled()) {
+        resolve([]);
+        return;
+      }
+      const end = Math.min(catalogItems.length, idx + CHUNK);
+      for (; idx < end; idx += 1) {
+        const it = catalogItems[idx];
+        if (!it || !it.id || seen[it.id]) continue;
+
+        const cached = vodCache[it.id];
+        const castField = it.cast || (cached && cached.cast) || '';
+        const directorField = it.director || (cached && cached.director) || '';
+        if (!castField && !directorField) continue;
+
+        if (asciiPreToken) {
+          const castHit = castField && String(castField).toLowerCase().indexOf(asciiPreToken) !== -1;
+          const dirHit = directorField && String(directorField).toLowerCase().indexOf(asciiPreToken) !== -1;
+          if (!castHit && !dirHit) continue;
+        }
+
+        if (
+          (castField && personMatchesField(normTarget, castField)) ||
+          (directorField && personMatchesField(normTarget, directorField))
+        ) {
+          seen[it.id] = true;
+          matches.push(it);
+        }
+      }
+
+      if (idx < catalogItems.length) {
+        setTimeout(step, 0);
+      } else {
+        matches.sort(function (a, b) {
+          return (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0);
+        });
+        resolve(matches);
+      }
+    }
+
+    setTimeout(step, 16);
+  });
 }
 
 /**
@@ -198,6 +279,66 @@ export function matchFilmographyTitlesToCatalog(catalogItems, titles, existingId
     return (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0);
   });
   return matches;
+}
+
+/**
+ * Non-blocking chunked version of matchFilmographyTitlesToCatalog so cross-matching
+ * 15,000+ movies against Wikidata filmography titles never drops D-pad frames.
+ */
+export function matchFilmographyTitlesToCatalogAsync(catalogItems, titles, existingIdMap, isCancelled) {
+  return new Promise(function (resolve) {
+    if (!Array.isArray(catalogItems) || catalogItems.length === 0 || !Array.isArray(titles) || titles.length === 0) {
+      resolve([]);
+      return;
+    }
+
+    const titleSet = Object.create(null);
+    let titleCount = 0;
+    for (let t = 0; t < titles.length; t += 1) {
+      const clean = normalizeMediaTitleForMatch(titles[t]);
+      if (clean.length >= 3) {
+        titleSet[clean] = true;
+        titleCount += 1;
+      }
+    }
+    if (titleCount === 0) {
+      resolve([]);
+      return;
+    }
+
+    const seen = Object.assign(Object.create(null), existingIdMap || {});
+    const matches = [];
+    const CHUNK = 700;
+    let idx = 0;
+
+    function step() {
+      if (isCancelled && isCancelled()) {
+        resolve([]);
+        return;
+      }
+      const end = Math.min(catalogItems.length, idx + CHUNK);
+      for (; idx < end; idx += 1) {
+        const it = catalogItems[idx];
+        if (!it || !it.id || seen[it.id]) continue;
+        const cleanTitle = normalizeMediaTitleForMatch(it.title);
+        if (cleanTitle.length >= 3 && titleSet[cleanTitle]) {
+          seen[it.id] = true;
+          matches.push(it);
+        }
+      }
+
+      if (idx < catalogItems.length) {
+        setTimeout(step, 0);
+      } else {
+        matches.sort(function (a, b) {
+          return (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0);
+        });
+        resolve(matches);
+      }
+    }
+
+    setTimeout(step, 0);
+  });
 }
 
 function fetchJsonWithTimeout(url, timeoutMs) {

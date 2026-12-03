@@ -1,10 +1,10 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { fetchXtreamVodInfo, fetchXtreamSeriesEpisodes } from '../utils/xtreamClient.js';
 import { fetchCastPhotos, getCachedPersonPhoto } from '../utils/castPhotos.js';
 import {
   rememberMovieCredits,
-  findLocalCatalogItemsByPerson,
-  matchFilmographyTitlesToCatalog,
+  findLocalCatalogItemsByPersonAsync,
+  matchFilmographyTitlesToCatalogAsync,
   fetchPersonFilmographyTitles,
 } from '../utils/castFilmography.js';
 import {
@@ -121,7 +121,10 @@ function EpisodePreviewThumb({ ep, fallbackImg }) {
   );
 }
 
-export default function DetailsView({
+const INITIAL_FILM_CARDS = 25;
+const FILM_CARDS_BATCH = 20;
+
+const DetailsView = React.memo(function DetailsView({
   item,
   xtreamCreds,
   allSeriesItems,
@@ -157,12 +160,17 @@ export default function DetailsView({
   const [activeDetailTab, setActiveDetailTab] = useState(isSeries ? 'episodes' : 'cast'); // 'episodes' | 'cast'
   const [posterErr, setPosterErr] = useState(false);
   const [backdropErr, setBackdropErr] = useState(false);
+  const [localPersonMatches, setLocalPersonMatches] = useState([]);
+  const [localReadyKey, setLocalReadyKey] = useState('');
   const [remoteFilmographyMatches, setRemoteFilmographyMatches] = useState([]);
   const [loadingFilmography, setLoadingFilmography] = useState(false);
+  const [visibleFilmCount, setVisibleFilmCount] = useState(INITIAL_FILM_CARDS);
 
   const primaryPlayBtnRef = useRef(null);
   const pendingAutoPlayRef = useRef(false);
   const userMovedFocusRef = useRef(false);
+  const filmBufferTimerRef = useRef(null);
+  const filmFocusedKeyRef = useRef('');
 
   const m3uPreparing = Boolean(needsM3uScan && m3uReadyId !== (item && item.id));
   const isLoadingDetails = loading || m3uPreparing;
@@ -372,54 +380,69 @@ export default function DetailsView({
   // Target catalog for Cast clicks: Series when viewing a Series, Movies when viewing a Movie
   const targetPool = isSeries ? (allSeriesItems || []) : (allMoviesItems || []);
   const selectedPersonName = (selectedPerson && selectedPerson.name) || '';
+  const filmKey = selectedPersonName ? (selectedPersonName + ':' + (isSeries ? 's' : 'm') + ':' + (item ? item.id : '')) : '';
+  const isLocalFilmLoading = Boolean(selectedPersonName && localReadyKey !== filmKey);
 
-  const localPersonMatches = useMemo(function () {
-    if (!selectedPersonName) return [];
-    const found = findLocalCatalogItemsByPerson(targetPool, selectedPersonName);
-    // Always ensure the originating Series/Movie itself appears in the list even if server omitted cast in bulk list
-    if (item && item.id) {
-      const hasCurrent = found.some(function (f) { return f.id === item.id; });
-      if (!hasCurrent) {
-        return [item].concat(found);
-      }
-    }
-    return found;
-  }, [selectedPersonName, targetPool, item]);
-
-  // Cross-match online filmography (Wikidata EN/AR titles) against local Movies/Series catalog
+  // Non-blocking chunked local scan + background Wikidata cross-match so clicking an actress
+  // paints the Loading Spinner immediately on frame 1 and NEVER freezes the TV!
   useEffect(function () {
     if (!selectedPersonName) {
+      setLocalPersonMatches([]);
+      setLocalReadyKey('');
       setRemoteFilmographyMatches([]);
       setLoadingFilmography(false);
+      setVisibleFilmCount(INITIAL_FILM_CARDS);
+      filmFocusedKeyRef.current = '';
       return undefined;
     }
 
     let cancelled = false;
+    setLocalPersonMatches([]);
     setRemoteFilmographyMatches([]);
     setLoadingFilmography(true);
+    setVisibleFilmCount(INITIAL_FILM_CARDS);
 
-    fetchPersonFilmographyTitles(selectedPersonName, isSeries ? 'series' : 'movies')
-      .then(function (titles) {
+    findLocalCatalogItemsByPersonAsync(targetPool, selectedPersonName, function () { return cancelled; })
+      .then(function (found) {
         if (cancelled) return;
-        const existingMap = Object.create(null);
-        for (let i = 0; i < localPersonMatches.length; i += 1) {
-          existingMap[localPersonMatches[i].id] = true;
+        let localList = found;
+        if (item && item.id) {
+          const hasCurrent = found.some(function (f) { return f.id === item.id; });
+          if (!hasCurrent) {
+            localList = [item].concat(found);
+          }
         }
-        const extra = matchFilmographyTitlesToCatalog(targetPool, titles, existingMap);
-        setRemoteFilmographyMatches(extra);
+        setLocalPersonMatches(localList);
+        setLocalReadyKey(filmKey);
+
+        // Background online filmography lookup (cross-matched in non-blocking chunks)
+        const existingMap = Object.create(null);
+        for (let i = 0; i < localList.length; i += 1) {
+          existingMap[localList[i].id] = true;
+        }
+        return fetchPersonFilmographyTitles(selectedPersonName, isSeries ? 'series' : 'movies')
+          .then(function (titles) {
+            if (cancelled || !titles || titles.length === 0) return [];
+            return matchFilmographyTitlesToCatalogAsync(targetPool, titles, existingMap, function () { return cancelled; });
+          })
+          .then(function (extra) {
+            if (!cancelled && extra && extra.length > 0) {
+              setRemoteFilmographyMatches(extra);
+            }
+          });
       })
       .catch(function () {
-        // Gracefully keep local matches
+        if (!cancelled) setLocalReadyKey(filmKey);
       })
       .finally(function () {
         if (!cancelled) setLoadingFilmography(false);
       });
 
     return function () { cancelled = true; };
-  }, [selectedPersonName, isSeries, targetPool, localPersonMatches]);
+  }, [filmKey, selectedPersonName, isSeries, targetPool, item]);
 
   const personMatchedItems = useMemo(function () {
-    if (!selectedPersonName) return [];
+    if (!selectedPersonName || isLocalFilmLoading) return [];
     if (remoteFilmographyMatches.length === 0) return localPersonMatches;
     const seen = Object.create(null);
     const merged = [];
@@ -438,7 +461,100 @@ export default function DetailsView({
       }
     }
     return merged;
-  }, [selectedPersonName, localPersonMatches, remoteFilmographyMatches]);
+  }, [selectedPersonName, isLocalFilmLoading, localPersonMatches, remoteFilmographyMatches]);
+
+  // Auto-focus first matching poster card once local scan finishes
+  useEffect(function () {
+    if (!selectedPersonName || isLocalFilmLoading) return undefined;
+    if (filmFocusedKeyRef.current === filmKey) return undefined;
+    filmFocusedKeyRef.current = filmKey;
+    const t = setTimeout(function () {
+      const scope = document.querySelector('[data-modal-scope="cast-filmography"]');
+      if (!scope) return;
+      const firstCard = scope.querySelector('.smarters-poster-card, .media-card') || scope.querySelector('[data-focusable="true"]');
+      if (firstCard) {
+        try { firstCard.focus(); } catch (e) { /* ignore */ }
+      }
+    }, 20);
+    return function () { clearTimeout(t); };
+  }, [selectedPersonName, isLocalFilmLoading, filmKey, personMatchedItems.length]);
+
+  const favIdMap = useMemo(function () {
+    const map = Object.create(null);
+    const list = favorites || [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].id) map[list[i].id] = true;
+    }
+    return map;
+  }, [favorites]);
+
+  const visiblePersonSlice = useMemo(function () {
+    if (personMatchedItems.length <= visibleFilmCount) return personMatchedItems;
+    return personMatchedItems.slice(0, visibleFilmCount);
+  }, [personMatchedItems, visibleFilmCount]);
+
+  // Pre-build stable card view-models so React.memo on MediaCard skips unchanged cards completely during D-pad navigation!
+  const preparedPersonCards = useMemo(function () {
+    return visiblePersonSlice.map(function (matched) {
+      const savedProg = findWatchProgressForItem(watchProgress, matched);
+      const hist = !isSeries ? findWatchHistoryForItem(watchHistory, matched) : null;
+      const isDone = Boolean(hist && (hist.completed || hist.percent >= 100));
+      const cardItem = (hist && hist.percent > 0)
+        ? Object.assign({}, matched, {
+            currentTime: !isDone && savedProg ? savedProg.currentTime : (!isDone && hist.currentTime >= 5 ? hist.currentTime : 0),
+            duration: (savedProg && savedProg.duration) || hist.duration || matched.duration,
+            progressPercent: isDone ? 100 : hist.percent,
+            isWatchedComplete: isDone,
+          })
+        : savedProg
+          ? Object.assign({}, matched, {
+              currentTime: savedProg.currentTime,
+              duration: savedProg.duration,
+              progressPercent: savedProg.progressPercent,
+            })
+          : matched;
+      return {
+        id: matched.id,
+        cardItem,
+        showProgress: Boolean((hist && hist.percent > 0) || savedProg),
+      };
+    });
+  }, [visiblePersonSlice, watchProgress, watchHistory, isSeries]);
+
+  const scheduleLoadMoreFilmCards = useCallback(function () {
+    if (filmBufferTimerRef.current) return;
+    filmBufferTimerRef.current = setTimeout(function () {
+      filmBufferTimerRef.current = null;
+      setVisibleFilmCount(function (prev) {
+        if (prev >= personMatchedItems.length) return prev;
+        return Math.min(personMatchedItems.length, prev + FILM_CARDS_BATCH);
+      });
+    }, 65);
+  }, [personMatchedItems.length]);
+
+  useEffect(function () {
+    return function () {
+      if (filmBufferTimerRef.current) clearTimeout(filmBufferTimerRef.current);
+    };
+  }, []);
+
+  const handleFilmScroll = useCallback(function (e) {
+    const el = e.currentTarget;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 520) {
+      scheduleLoadMoreFilmCards();
+    }
+  }, [scheduleLoadMoreFilmCards]);
+
+  const handleFilmFocusCapture = useCallback(function (e) {
+    const target = e.target;
+    if (!target || !target.getAttribute) return;
+    const rawIdx = target.getAttribute('data-card-idx');
+    if (rawIdx === null) return;
+    if (Number(rawIdx) >= visiblePersonSlice.length - 10 && visiblePersonSlice.length < personMatchedItems.length) {
+      scheduleLoadMoreFilmCards();
+    }
+  }, [visiblePersonSlice.length, personMatchedItems.length, scheduleLoadMoreFilmCards]);
 
   if (!item) return null;
 
@@ -567,8 +683,8 @@ export default function DetailsView({
         }
       }}
     >
-      {/* Subtle Fullscreen Backdrop */}
-      {backdropUrl && (
+      {/* Subtle Fullscreen Backdrop (paused while Cast Filmography overlay is open to keep LG webOS GPU fast) */}
+      {backdropUrl && !selectedPerson && (
         <img
           src={backdropUrl}
           alt=""
@@ -577,9 +693,9 @@ export default function DetailsView({
           onError={function () { setBackdropErr(true); }}
         />
       )}
-      <div className="details-backdrop-scrim" />
+      {!selectedPerson && <div className="details-backdrop-scrim" />}
 
-      <div className="details-scroll">
+      <div className="details-scroll" style={selectedPerson ? { display: 'none' } : undefined}>
         {/* Top Navigation Bar */}
         <div className="details-topbar">
           <div style={{ display: 'flex', alignItems: 'center' }}>
@@ -1002,16 +1118,21 @@ export default function DetailsView({
               <div style={{ minWidth: 0 }}>
                 <h2 className="cast-film-name" dir="auto">{selectedPerson.name}</h2>
                 <div className="cast-film-sub">
-                  {selectedPerson.role || 'Cast'} • {personMatchedItems.length}{' '}
-                  {isSeries
-                    ? (personMatchedItems.length === 1 ? 'Series' : 'Series')
-                    : (personMatchedItems.length === 1 ? 'Movie' : 'Movies')}{' '}
-                  in your library
+                  {isLocalFilmLoading ? (
+                    (selectedPerson.role || 'Cast') + ' • Loading ' + (isSeries ? 'Series' : 'Movies') + '...'
+                  ) : (
+                    (selectedPerson.role || 'Cast') +
+                    ' • ' +
+                    personMatchedItems.length +
+                    ' ' +
+                    (isSeries ? 'Series' : (personMatchedItems.length === 1 ? 'Movie' : 'Movies')) +
+                    ' in your library'
+                  )}
                 </div>
               </div>
             </div>
 
-            {loadingFilmography && (
+            {!isLocalFilmLoading && loadingFilmography && (
               <LoadingSpinner
                 inline
                 size={22}
@@ -1020,8 +1141,20 @@ export default function DetailsView({
             )}
           </div>
 
-          <div className="cast-film-body">
-            {personMatchedItems.length === 0 ? (
+          <div
+            className="cast-film-body"
+            onScroll={handleFilmScroll}
+            onFocusCapture={handleFilmFocusCapture}
+          >
+            {isLocalFilmLoading ? (
+              <div style={{ paddingTop: 28 }}>
+                <LoadingSpinner
+                  size={62}
+                  label={'Loading ' + selectedPerson.name + (isSeries ? ' Series...' : ' Movies...')}
+                  sublabel="Scanning your IPTV library..."
+                />
+              </div>
+            ) : preparedPersonCards.length === 0 ? (
               <div className="panel" style={{ color: '#94a3b8', fontSize: 20 }}>
                 {loadingFilmography
                   ? 'Searching your library for matching ' + (isSeries ? 'series...' : 'movies...')
@@ -1029,38 +1162,16 @@ export default function DetailsView({
               </div>
             ) : (
               <div className="smarters-poster-grid" data-grid-nav="true">
-                {personMatchedItems.map(function (matched, idx) {
-                  const fav = Array.isArray(favorites) && favorites.some(function (f) { return f.id === matched.id; });
-                  const savedProg = findWatchProgressForItem(watchProgress, matched);
-                  const hist = !isSeries ? findWatchHistoryForItem(watchHistory, matched) : null;
-                  const isDone = Boolean(hist && (hist.completed || hist.percent >= 100));
-                  const cardItem = (hist && hist.percent > 0)
-                    ? Object.assign({}, matched, {
-                        currentTime: !isDone && savedProg ? savedProg.currentTime : (!isDone && hist.currentTime >= 5 ? hist.currentTime : 0),
-                        duration: (savedProg && savedProg.duration) || hist.duration || matched.duration,
-                        progressPercent: isDone ? 100 : hist.percent,
-                        isWatchedComplete: isDone,
-                      })
-                    : savedProg
-                      ? Object.assign({}, matched, {
-                          currentTime: savedProg.currentTime,
-                          duration: savedProg.duration,
-                          progressPercent: savedProg.progressPercent,
-                        })
-                      : matched;
+                {preparedPersonCards.map(function (entry, idx) {
                   return (
                     <MediaCard
-                      key={matched.id}
-                      item={cardItem}
+                      key={entry.id}
+                      item={entry.cardItem}
                       cardIdx={idx}
                       posterWall
-                      isFavorite={fav}
-                      showProgress={Boolean((hist && hist.percent > 0) || savedProg)}
-                      onSelect={function (chosen) {
-                        if (onOpenRelatedItem) {
-                          onOpenRelatedItem(chosen);
-                        }
-                      }}
+                      isFavorite={Boolean(favIdMap[entry.id])}
+                      showProgress={entry.showProgress}
+                      onSelect={onOpenRelatedItem}
                       onToggleFavorite={onToggleFavorite}
                     />
                   );
@@ -1072,4 +1183,6 @@ export default function DetailsView({
       )}
     </div>
   );
-}
+});
+
+export default DetailsView;

@@ -406,6 +406,14 @@ export default function App() {
     setPlayingItem(item);
   }, []);
 
+  const handleDetailsPlayDirect = useCallback(function (playable, startSec, episodeQueue) {
+    startPlayback(playable, startSec || 0, episodeQueue || []);
+  }, [startPlayback]);
+
+  const handleDetailsSelectEpisode = useCallback(function (ep, savedProg, episodeQueue) {
+    startPlayback(ep, savedProg ? (savedProg.currentTime || 0) : 0, episodeQueue || []);
+  }, [startPlayback]);
+
   const lastDetailsOpenerRef = useRef(null);
 
   const captureDetailsOpener = function (item) {
@@ -918,12 +926,8 @@ export default function App() {
           onClosePerson={handleCloseCastPerson}
           onOpenRelatedItem={handleOpenRelatedItem}
           onToggleFavorite={handleToggleFavorite}
-          onPlayDirect={function (playable, startSec, episodeQueue) {
-            startPlayback(playable, startSec || 0, episodeQueue || []);
-          }}
-          onSelectEpisode={function (ep, savedProg, episodeQueue) {
-            startPlayback(ep, savedProg ? (savedProg.currentTime || 0) : 0, episodeQueue || []);
-          }}
+          onPlayDirect={handleDetailsPlayDirect}
+          onSelectEpisode={handleDetailsSelectEpisode}
           onResetProgress={handleResetProgress}
           onRemoveContinue={handleRemoveContinueEntry}
           onBack={handleBackDetails}
