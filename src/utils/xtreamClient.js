@@ -130,6 +130,8 @@ export async function fetchXtreamCatalog(creds, options = {}) {
           group: vodCatMap[String(m.category_id)] || 'Movies',
           logo: m.stream_icon || '',
           rating: m.rating || '',
+          cast: m.cast || m.actors || '',
+          director: m.director || '',
           addedAt: Number(m.added) || Number(m.stream_id) || 0,
           orderIndex: idx,
           url: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, convertTs),

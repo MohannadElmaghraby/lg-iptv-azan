@@ -86,7 +86,10 @@ export default function App() {
   const [playingEpisodeQueue, setPlayingEpisodeQueue] = useState([]);
   const [activeLesson, setActiveLesson] = useState(null);
   const [activeGame, setActiveGame] = useState(null);
-  const [detailsItem, setDetailsItem] = useState(null);
+  const [detailsStack, setDetailsStack] = useState([]);
+  const topDetailsEntry = detailsStack.length > 0 ? detailsStack[detailsStack.length - 1] : null;
+  const detailsItem = topDetailsEntry ? topDetailsEntry.item : null;
+  const detailsPerson = topDetailsEntry ? topDetailsEntry.person : null;
   const [resumePromptEntry, setResumePromptEntry] = useState(null);
   const [seriesModalItem, setSeriesModalItem] = useState(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
@@ -423,7 +426,7 @@ export default function App() {
     if (!item) return;
     if (item.type === 'movies' || item.type === 'series' || item.isSeriesContainer) {
       captureDetailsOpener(item);
-      setDetailsItem(item);
+      setDetailsStack([{ item, person: null }]);
       return;
     }
     startPlayback(item, 0);
@@ -447,10 +450,52 @@ export default function App() {
       const matchedCatalogItem =
         (entry.seriesId && curCat.series.find(function (s) { return String(s.seriesId) === String(entry.seriesId); })) ||
         curCat.items.find(function (it) { return it.id === entry.id || (entry.url && it.url === entry.url); });
-      setDetailsItem(matchedCatalogItem || entry);
+      setDetailsStack([{ item: matchedCatalogItem || entry, person: null }]);
       return;
     }
     setResumePromptEntry(entry);
+  }, []);
+
+  const lastCastPersonNameRef = useRef('');
+
+  const handleSelectCastPerson = useCallback(function (personObj) {
+    if (!personObj || !personObj.name) return;
+    lastCastPersonNameRef.current = personObj.name;
+    setDetailsStack(function (prev) {
+      if (prev.length === 0) return prev;
+      const next = prev.slice();
+      next[next.length - 1] = Object.assign({}, next[next.length - 1], { person: personObj });
+      return next;
+    });
+  }, []);
+
+  const handleCloseCastPerson = useCallback(function () {
+    setDetailsStack(function (prev) {
+      if (prev.length === 0) return prev;
+      const next = prev.slice();
+      next[next.length - 1] = Object.assign({}, next[next.length - 1], { person: null });
+      return next;
+    });
+  }, []);
+
+  const handleOpenRelatedItem = useCallback(function (nextItem) {
+    if (!nextItem) return;
+    setDetailsStack(function (prev) {
+      return prev.concat([{ item: nextItem, person: null }]);
+    });
+  }, []);
+
+  const handleBackDetails = useCallback(function () {
+    setDetailsStack(function (prev) {
+      if (prev.length === 0) return prev;
+      const top = prev[prev.length - 1];
+      if (top && top.person) {
+        const next = prev.slice();
+        next[next.length - 1] = Object.assign({}, top, { person: null });
+        return next;
+      }
+      return prev.slice(0, -1);
+    });
   }, []);
 
   const handleBackHome = useCallback(function () { setActiveTab('home'); }, []);
@@ -492,6 +537,7 @@ export default function App() {
         '[data-modal-scope="live-fullscreen"]',
         '[data-modal-scope="kids-player"]',
         '[data-modal-scope="kids-game"]',
+        '[data-modal-scope="cast-filmography"]',
         '[data-modal-scope="details-page"]',
         '[data-modal-scope="series-modal"]',
       ];
@@ -535,7 +581,7 @@ export default function App() {
         }
         if (detailsItem && !playingItem && !activeLesson && !activeGame) {
           e.preventDefault();
-          setDetailsItem(null);
+          handleBackDetails();
           return;
         }
         if (!playingItem && !activeLesson && !activeGame && activeTab !== 'home') {
@@ -600,13 +646,16 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return function () { window.removeEventListener('keydown', onKeyDown); };
-  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan]);
+  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan, handleBackDetails]);
 
   const prevDetailsItemRef = useRef(null);
+  const prevDetailsPersonRef = useRef(null);
 
   useEffect(function () {
     const justClosedDetails = Boolean(prevDetailsItemRef.current && !detailsItem);
+    const justClosedPerson = Boolean(prevDetailsPersonRef.current && !detailsPerson && detailsItem);
     prevDetailsItemRef.current = detailsItem;
+    prevDetailsPersonRef.current = detailsPerson;
 
     if (playingItem) return;
     const scope =
@@ -615,8 +664,25 @@ export default function App() {
       document.querySelector('[data-modal-scope="exit-modal"]') ||
       document.querySelector('[data-modal-scope="resume-modal"]') ||
       document.querySelector('[data-modal-scope="series-modal"]') ||
+      document.querySelector('[data-modal-scope="cast-filmography"]') ||
       document.querySelector('[data-modal-scope="details-page"]');
     if (scope) {
+      if (scope.getAttribute('data-modal-scope') === 'cast-filmography') {
+        const firstCard = scope.querySelector('.smarters-poster-card, .media-card');
+        if (firstCard) {
+          focusElement(firstCard);
+          return;
+        }
+      }
+      if (justClosedPerson && scope.getAttribute('data-modal-scope') === 'details-page' && lastCastPersonNameRef.current) {
+        const castCards = scope.querySelectorAll('[data-cast-name]');
+        for (let c = 0; c < castCards.length; c += 1) {
+          if (castCards[c].getAttribute('data-cast-name') === lastCastPersonNameRef.current) {
+            focusElement(castCards[c]);
+            return;
+          }
+        }
+      }
       const preferred = scope.querySelector('.exit-btn-confirm, .details-btn-primary');
       if (preferred) {
         focusElement(preferred);
@@ -665,7 +731,7 @@ export default function App() {
         }
       }
     }
-  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab]);
+  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, detailsPerson, playingItem, activeLesson, activeGame, activeTab]);
 
   const externalPauseReason = activeAzanPrayer
     ? 'azan'
@@ -674,7 +740,7 @@ export default function App() {
       : null;
 
   const activeNavObj = NAV_ITEMS.find(function (n) { return n.id === activeTab; });
-  const pageTitle = activeTab === 'home' ? 'Asyad TV v1.6.5' : (activeNavObj ? activeNavObj.label : 'Asyad TV');
+  const pageTitle = activeTab === 'home' ? 'Asyad TV v1.6.6' : (activeNavObj ? activeNavObj.label : 'Asyad TV');
 
   const sourceLabel = sourceConfig
     ? (sourceConfig.label || 'Playlist Active') + ' (' + catalog.items.length.toLocaleString() + ')'
@@ -842,9 +908,15 @@ export default function App() {
           item={detailsItem}
           xtreamCreds={sourceConfig && sourceConfig.xtream}
           allSeriesItems={catalog.series}
+          allMoviesItems={catalog.movies}
           watchProgress={watchProgress}
           watchHistory={watchHistory}
+          favorites={favorites}
           isFavorite={favorites.some(function (f) { return f.id === detailsItem.id; })}
+          selectedPerson={detailsPerson}
+          onSelectPerson={handleSelectCastPerson}
+          onClosePerson={handleCloseCastPerson}
+          onOpenRelatedItem={handleOpenRelatedItem}
           onToggleFavorite={handleToggleFavorite}
           onPlayDirect={function (playable, startSec, episodeQueue) {
             startPlayback(playable, startSec || 0, episodeQueue || []);
@@ -854,7 +926,7 @@ export default function App() {
           }}
           onResetProgress={handleResetProgress}
           onRemoveContinue={handleRemoveContinueEntry}
-          onBack={function () { setDetailsItem(null); }}
+          onBack={handleBackDetails}
         />
       )}
 

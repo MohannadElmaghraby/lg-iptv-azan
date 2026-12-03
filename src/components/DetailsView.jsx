@@ -2,6 +2,12 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { fetchXtreamVodInfo, fetchXtreamSeriesEpisodes } from '../utils/xtreamClient.js';
 import { fetchCastPhotos, getCachedPersonPhoto } from '../utils/castPhotos.js';
 import {
+  rememberMovieCredits,
+  findLocalCatalogItemsByPerson,
+  matchFilmographyTitlesToCatalog,
+  fetchPersonFilmographyTitles,
+} from '../utils/castFilmography.js';
+import {
   formatPlaybackTime,
   findWatchProgressForItem,
   findWatchHistoryForItem,
@@ -9,6 +15,7 @@ import {
 } from '../utils/watchProgress.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
+import MediaCard from './MediaCard.jsx';
 
 function extractM3uSeriesBase(title) {
   if (!title) return '';
@@ -118,9 +125,15 @@ export default function DetailsView({
   item,
   xtreamCreds,
   allSeriesItems,
+  allMoviesItems,
   watchProgress,
   watchHistory,
+  favorites,
   isFavorite,
+  selectedPerson,
+  onSelectPerson,
+  onClosePerson,
+  onOpenRelatedItem,
   onToggleFavorite,
   onPlayDirect,
   onSelectEpisode,
@@ -144,6 +157,8 @@ export default function DetailsView({
   const [activeDetailTab, setActiveDetailTab] = useState(isSeries ? 'episodes' : 'cast'); // 'episodes' | 'cast'
   const [posterErr, setPosterErr] = useState(false);
   const [backdropErr, setBackdropErr] = useState(false);
+  const [remoteFilmographyMatches, setRemoteFilmographyMatches] = useState([]);
+  const [loadingFilmography, setLoadingFilmography] = useState(false);
 
   const primaryPlayBtnRef = useRef(null);
   const pendingAutoPlayRef = useRef(false);
@@ -152,12 +167,13 @@ export default function DetailsView({
   const m3uPreparing = Boolean(needsM3uScan && m3uReadyId !== (item && item.id));
   const isLoadingDetails = loading || m3uPreparing;
 
-  // Always focus the primary Play / Resume button by default when opening a Series or Movie
+  // Always focus the primary Play / Resume button by default when opening a Series or Movie (unless returning to an open Cast Filmography overlay)
   useEffect(function () {
+    if (selectedPerson) return undefined;
     userMovedFocusRef.current = false;
     pendingAutoPlayRef.current = false;
     const focusPrimary = function () {
-      if (userMovedFocusRef.current) return;
+      if (userMovedFocusRef.current || selectedPerson) return;
       if (primaryPlayBtnRef.current) {
         try { primaryPlayBtnRef.current.focus(); } catch (e) { /* ignore */ }
       }
@@ -169,14 +185,14 @@ export default function DetailsView({
 
   // Ensure primary Play / Resume button keeps default focus once episodes finish loading (unless user already navigated elsewhere)
   useEffect(function () {
-    if (!isLoadingDetails && !userMovedFocusRef.current && primaryPlayBtnRef.current) {
+    if (!isLoadingDetails && !selectedPerson && !userMovedFocusRef.current && primaryPlayBtnRef.current) {
       const root = document.querySelector('[data-modal-scope="details-page"]');
       const active = document.activeElement;
       if (!active || active === document.body || !root || !root.contains(active) || active === primaryPlayBtnRef.current) {
         try { primaryPlayBtnRef.current.focus(); } catch (e) { /* ignore */ }
       }
     }
-  }, [isLoadingDetails]);
+  }, [isLoadingDetails, selectedPerson]);
 
   // Fetch rich metadata (Plot, Cast, Director, Genre, Release Date, Duration, Seasons/Episodes)
   useEffect(function () {
@@ -188,7 +204,7 @@ export default function DetailsView({
     setEpisodesBySeason({});
     setPosterErr(false);
     setBackdropErr(false);
-    setActiveDetailTab(isSeries ? 'episodes' : 'cast');
+    setActiveDetailTab(selectedPerson ? 'cast' : (isSeries ? 'episodes' : 'cast'));
 
     if (!item) {
       setLoading(false);
@@ -216,7 +232,9 @@ export default function DetailsView({
       fetchXtreamVodInfo(xtreamCreds, item.streamId)
         .then(function (res) {
           if (!active) return;
-          setRemoteInfo(res.info || {});
+          const infoObj = (res && res.info) || {};
+          setRemoteInfo(infoObj);
+          rememberMovieCredits(item, infoObj);
         })
         .catch(function () {
           // Gracefully fall back to catalog metadata
@@ -350,6 +368,77 @@ export default function DetailsView({
 
     return function () { cancelled = true; };
   }, [activeDetailTab, directorNames, castNames]);
+
+  // Target catalog for Cast clicks: Series when viewing a Series, Movies when viewing a Movie
+  const targetPool = isSeries ? (allSeriesItems || []) : (allMoviesItems || []);
+  const selectedPersonName = (selectedPerson && selectedPerson.name) || '';
+
+  const localPersonMatches = useMemo(function () {
+    if (!selectedPersonName) return [];
+    const found = findLocalCatalogItemsByPerson(targetPool, selectedPersonName);
+    // Always ensure the originating Series/Movie itself appears in the list even if server omitted cast in bulk list
+    if (item && item.id) {
+      const hasCurrent = found.some(function (f) { return f.id === item.id; });
+      if (!hasCurrent) {
+        return [item].concat(found);
+      }
+    }
+    return found;
+  }, [selectedPersonName, targetPool, item]);
+
+  // Cross-match online filmography (Wikidata EN/AR titles) against local Movies/Series catalog
+  useEffect(function () {
+    if (!selectedPersonName) {
+      setRemoteFilmographyMatches([]);
+      setLoadingFilmography(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setRemoteFilmographyMatches([]);
+    setLoadingFilmography(true);
+
+    fetchPersonFilmographyTitles(selectedPersonName, isSeries ? 'series' : 'movies')
+      .then(function (titles) {
+        if (cancelled) return;
+        const existingMap = Object.create(null);
+        for (let i = 0; i < localPersonMatches.length; i += 1) {
+          existingMap[localPersonMatches[i].id] = true;
+        }
+        const extra = matchFilmographyTitlesToCatalog(targetPool, titles, existingMap);
+        setRemoteFilmographyMatches(extra);
+      })
+      .catch(function () {
+        // Gracefully keep local matches
+      })
+      .finally(function () {
+        if (!cancelled) setLoadingFilmography(false);
+      });
+
+    return function () { cancelled = true; };
+  }, [selectedPersonName, isSeries, targetPool, localPersonMatches]);
+
+  const personMatchedItems = useMemo(function () {
+    if (!selectedPersonName) return [];
+    if (remoteFilmographyMatches.length === 0) return localPersonMatches;
+    const seen = Object.create(null);
+    const merged = [];
+    for (let i = 0; i < localPersonMatches.length; i += 1) {
+      const m = localPersonMatches[i];
+      if (m && m.id && !seen[m.id]) {
+        seen[m.id] = true;
+        merged.push(m);
+      }
+    }
+    for (let j = 0; j < remoteFilmographyMatches.length; j += 1) {
+      const r = remoteFilmographyMatches[j];
+      if (r && r.id && !seen[r.id]) {
+        seen[r.id] = true;
+        merged.push(r);
+      }
+    }
+    return merged;
+  }, [selectedPersonName, localPersonMatches, remoteFilmographyMatches]);
 
   if (!item) return null;
 
@@ -819,12 +908,25 @@ export default function DetailsView({
                             type="button"
                             data-focusable="true"
                             data-grid-card="true"
+                            data-cast-name={name}
                             className="details-cast-card"
+                            onClick={function () {
+                              if (onSelectPerson) {
+                                onSelectPerson({
+                                  name,
+                                  role: 'Director',
+                                  photoUrl: castPhotoMap[name] || getCachedPersonPhoto(name) || '',
+                                });
+                              }
+                            }}
                           >
                             <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector />
                             <div className="details-cast-info">
                               <div className="details-cast-role director">Director</div>
                               <div className="details-cast-name" dir="auto">{name}</div>
+                              <div className="details-cast-hint">
+                                {isSeries ? 'View Series →' : 'View Movies →'}
+                              </div>
                             </div>
                           </button>
                         </div>
@@ -837,12 +939,25 @@ export default function DetailsView({
                             type="button"
                             data-focusable="true"
                             data-grid-card="true"
+                            data-cast-name={name}
                             className="details-cast-card"
+                            onClick={function () {
+                              if (onSelectPerson) {
+                                onSelectPerson({
+                                  name,
+                                  role: 'Cast',
+                                  photoUrl: castPhotoMap[name] || getCachedPersonPhoto(name) || '',
+                                });
+                              }
+                            }}
                           >
                             <CastAvatar name={name} photoUrl={castPhotoMap[name]} isDirector={false} />
                             <div className="details-cast-info">
                               <div className="details-cast-role">Cast</div>
                               <div className="details-cast-name" dir="auto">{name}</div>
+                              <div className="details-cast-hint">
+                                {isSeries ? 'View Series →' : 'View Movies →'}
+                              </div>
                             </div>
                           </button>
                         </div>
@@ -855,6 +970,106 @@ export default function DetailsView({
           </div>
         )}
       </div>
+
+      {/* Cast & Crew Filmography Overlay (Matching Movies if on Movie page, Matching Series if on Series page) */}
+      {selectedPerson && (
+        <div
+          className="cast-film-overlay"
+          data-modal-scope="cast-filmography"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedPerson.name + ' ' + (isSeries ? 'Series' : 'Movies')}
+        >
+          <div className="cast-film-header">
+            <div className="cast-film-person">
+              <button
+                type="button"
+                data-focusable="true"
+                className="smarters-icon-btn"
+                style={{ marginRight: 20 }}
+                onClick={onClosePerson}
+                aria-label="Back to Cast"
+              >
+                ←
+              </button>
+              <div className="cast-film-avatar">
+                {selectedPerson.photoUrl ? (
+                  <img src={selectedPerson.photoUrl} alt={selectedPerson.name} />
+                ) : (
+                  <span>{getInitials(selectedPerson.name)}</span>
+                )}
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <h2 className="cast-film-name" dir="auto">{selectedPerson.name}</h2>
+                <div className="cast-film-sub">
+                  {selectedPerson.role || 'Cast'} • {personMatchedItems.length}{' '}
+                  {isSeries
+                    ? (personMatchedItems.length === 1 ? 'Series' : 'Series')
+                    : (personMatchedItems.length === 1 ? 'Movie' : 'Movies')}{' '}
+                  in your library
+                </div>
+              </div>
+            </div>
+
+            {loadingFilmography && (
+              <LoadingSpinner
+                inline
+                size={22}
+                label={isSeries ? 'Searching more series...' : 'Searching more movies...'}
+              />
+            )}
+          </div>
+
+          <div className="cast-film-body">
+            {personMatchedItems.length === 0 ? (
+              <div className="panel" style={{ color: '#94a3b8', fontSize: 20 }}>
+                {loadingFilmography
+                  ? 'Searching your library for matching ' + (isSeries ? 'series...' : 'movies...')
+                  : 'No other matching ' + (isSeries ? 'series' : 'movies') + ' found for ' + selectedPerson.name + ' in your IPTV library.'}
+              </div>
+            ) : (
+              <div className="smarters-poster-grid" data-grid-nav="true">
+                {personMatchedItems.map(function (matched, idx) {
+                  const fav = Array.isArray(favorites) && favorites.some(function (f) { return f.id === matched.id; });
+                  const savedProg = findWatchProgressForItem(watchProgress, matched);
+                  const hist = !isSeries ? findWatchHistoryForItem(watchHistory, matched) : null;
+                  const isDone = Boolean(hist && (hist.completed || hist.percent >= 100));
+                  const cardItem = (hist && hist.percent > 0)
+                    ? Object.assign({}, matched, {
+                        currentTime: !isDone && savedProg ? savedProg.currentTime : (!isDone && hist.currentTime >= 5 ? hist.currentTime : 0),
+                        duration: (savedProg && savedProg.duration) || hist.duration || matched.duration,
+                        progressPercent: isDone ? 100 : hist.percent,
+                        isWatchedComplete: isDone,
+                      })
+                    : savedProg
+                      ? Object.assign({}, matched, {
+                          currentTime: savedProg.currentTime,
+                          duration: savedProg.duration,
+                          progressPercent: savedProg.progressPercent,
+                        })
+                      : matched;
+                  return (
+                    <MediaCard
+                      key={matched.id}
+                      item={cardItem}
+                      cardIdx={idx}
+                      posterWall
+                      isFavorite={fav}
+                      showProgress={Boolean((hist && hist.percent > 0) || savedProg)}
+                      onSelect={function (chosen) {
+                        if (onOpenRelatedItem) {
+                          onOpenRelatedItem(chosen);
+                        }
+                      }}
+                      onToggleFavorite={onToggleFavorite}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
