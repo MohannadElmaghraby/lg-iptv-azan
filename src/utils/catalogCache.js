@@ -233,6 +233,11 @@ export async function loadCachedCatalog(options = {}) {
       const series = seriesRec && Array.isArray(seriesRec.items) ? seriesRec.items : [];
       const items = live.concat(movies, series);
       if (items.length > 0) {
+        const expected = (meta && meta.expectedCounts) || {};
+        const missingCategories = [];
+        if ((expected.live || 0) > 0 && live.length === 0) missingCategories.push('live');
+        if ((expected.movies || 0) > 0 && movies.length === 0) missingCategories.push('movies');
+        if ((expected.series || 0) > 0 && series.length === 0) missingCategories.push('series');
         return {
           items,
           live,
@@ -244,6 +249,7 @@ export async function loadCachedCatalog(options = {}) {
             series: (seriesRec && Array.isArray(seriesRec.groups)) ? seriesRec.groups : [],
           },
           cachedAt: meta.cachedAt || 0,
+          missingCategories,
         };
       }
     }
@@ -258,6 +264,7 @@ export async function loadCachedCatalog(options = {}) {
         series: Array.isArray(legacy.series) ? legacy.series : [],
         groups: legacy.groups || { live: [], movies: [], series: [] },
         cachedAt: legacy.cachedAt || 0,
+        missingCategories: [],
       };
     }
 
@@ -285,6 +292,11 @@ export function saveCachedCatalog(catalogObj, options = {}) {
       const order = ['series', 'live', 'movies'];
       const savedCategories = [];
       let firstReason = '';
+      const expectedCounts = {
+        live: (catalogObj && Array.isArray(catalogObj.live)) ? catalogObj.live.length : 0,
+        movies: (catalogObj && Array.isArray(catalogObj.movies)) ? catalogObj.movies.length : 0,
+        series: (catalogObj && Array.isArray(catalogObj.series)) ? catalogObj.series.length : 0,
+      };
 
       for (let i = 0; i < order.length; i += 1) {
         const cat = order[i];
@@ -321,6 +333,7 @@ export function saveCachedCatalog(catalogObj, options = {}) {
         cachedAt: savedAt,
         sourceKey,
         savedCategories,
+        expectedCounts,
       });
 
       return {
@@ -357,8 +370,9 @@ export function saveCachedCategory(categoryType, items, groups, options = {}) {
       db = await openDb();
       await idbDeleteKeys(db, LEGACY_KEYS);
 
+      const safeItems = Array.isArray(items) ? items : [];
       const payload = {
-        items: Array.isArray(items) ? items : [],
+        items: safeItems,
         groups: Array.isArray(groups) ? groups : [],
       };
       let res = await idbPut(db, CATEGORY_KEYS[categoryType], payload);
@@ -371,10 +385,14 @@ export function saveCachedCategory(categoryType, items, groups, options = {}) {
       }
 
       const prevMeta = (await idbGet(db, KEY_META)) || {};
+      const prevExpected = (prevMeta && prevMeta.expectedCounts) || { live: 0, movies: 0, series: 0 };
       const metaRes = await idbPut(db, KEY_META, {
         v: 3,
         cachedAt: savedAt,
         sourceKey: sourceKey || prevMeta.sourceKey || '',
+        expectedCounts: Object.assign({}, prevExpected, {
+          [categoryType]: safeItems.length,
+        }),
       });
       return {
         ok: metaRes.ok,

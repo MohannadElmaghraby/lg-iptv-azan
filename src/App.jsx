@@ -357,6 +357,42 @@ export default function App() {
             return seeded;
           });
         }
+        // If a tight TV storage quota skipped one category on save, silently refresh ONLY that missing bucket
+        const missing = Array.isArray(cached.missingCategories) ? cached.missingCategories : [];
+        if (missing.length > 0 && saved && saved.mode === 'xtream' && saved.xtream) {
+          missing.forEach(function (catType) {
+            setSyncingMap(function (prev) {
+              return Object.assign({}, prev, { [catType]: true });
+            });
+            fetchXtreamCategory(saved.xtream, catType, { convertTs: convertTsRef.current })
+              .then(function (fresh) {
+                if (!mounted) return;
+                setCatalog(function (prev) {
+                  const nextLive = catType === 'live' ? fresh.items : (prev.live || []);
+                  const nextMovies = catType === 'movies' ? fresh.items : (prev.movies || []);
+                  const nextSeries = catType === 'series' ? fresh.items : (prev.series || []);
+                  const nextGroups = Object.assign({}, prev.groups || { live: [], movies: [], series: [] }, {
+                    [catType]: fresh.groups || [],
+                  });
+                  return {
+                    items: nextLive.concat(nextMovies, nextSeries),
+                    live: nextLive,
+                    movies: nextMovies,
+                    series: nextSeries,
+                    groups: nextGroups,
+                  };
+                });
+                stampSyncedCategories([catType]);
+              })
+              .catch(function () { /* keep other cached categories usable */ })
+              .finally(function () {
+                if (!mounted) return;
+                setSyncingMap(function (prev) {
+                  return Object.assign({}, prev, { [catType]: false });
+                });
+              });
+          });
+        }
         return;
       }
 
@@ -375,7 +411,7 @@ export default function App() {
     });
 
     return function () { mounted = false; };
-  }, [handleLoadM3uUrl, handleLoadXtream, applyM3uText]);
+  }, [handleLoadM3uUrl, handleLoadXtream, applyM3uText, stampSyncedCategories]);
 
   const handleToggleConvertTs = function (nextVal) {
     setConvertTsToM3u8(nextVal);

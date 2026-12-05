@@ -75,49 +75,60 @@ function buildCategoryMap(categories) {
 }
 
 function mapXtreamLiveStreams(liveStreams, liveCatMap, serverUrl, username, password, convertTs) {
-  return Array.isArray(liveStreams)
-    ? liveStreams.map(function (s, idx) {
-        return {
-          id: 'xt_live_' + s.stream_id,
-          streamId: s.stream_id,
-          type: 'live',
-          title: s.name || 'Live Channel',
-          group: liveCatMap[String(s.category_id)] || 'Live TV',
-          logo: s.stream_icon || '',
-          epgChannelId: s.epg_channel_id || '',
-          addedAt: Number(s.added) || Number(s.stream_id) || 0,
-          orderIndex: idx,
-          url: buildXtreamStreamUrl(serverUrl, username, password, 'live', s.stream_id, 'ts', convertTs),
-          rawUrl: buildXtreamStreamUrl(serverUrl, username, password, 'live', s.stream_id, 'ts', false),
-          source: 'xtream',
-        };
-      })
-    : [];
+  if (!Array.isArray(liveStreams) || liveStreams.length === 0) return [];
+  const base = normalizeServerUrl(serverUrl);
+  const user = encodeURIComponent(username.trim());
+  const pass = encodeURIComponent(password.trim());
+  const prefix = base + '/live/' + user + '/' + pass + '/';
+  const primaryExt = convertTs ? '.m3u8' : '.ts';
+
+  return liveStreams.map(function (s, idx) {
+    const idStr = String(s.stream_id);
+    const primaryUrl = prefix + idStr + primaryExt;
+    return {
+      id: 'xt_live_' + idStr,
+      streamId: s.stream_id,
+      type: 'live',
+      title: s.name || 'Live Channel',
+      group: liveCatMap[String(s.category_id)] || 'Live TV',
+      logo: s.stream_icon || '',
+      epgChannelId: s.epg_channel_id || '',
+      addedAt: Number(s.added) || Number(s.stream_id) || 0,
+      orderIndex: idx,
+      url: primaryUrl,
+      rawUrl: convertTs ? (prefix + idStr + '.ts') : primaryUrl,
+      source: 'xtream',
+    };
+  });
 }
 
-function mapXtreamMovies(vodStreams, vodCatMap, serverUrl, username, password, convertTs) {
-  return Array.isArray(vodStreams)
-    ? vodStreams.map(function (m, idx) {
-        const ext = m.container_extension || 'mp4';
-        return {
-          id: 'xt_movie_' + m.stream_id,
-          streamId: m.stream_id,
-          type: 'movies',
-          title: m.name || 'Movie',
-          group: vodCatMap[String(m.category_id)] || 'Movies',
-          logo: m.stream_icon || '',
-          ext,
-          rating: m.rating || '',
-          cast: m.cast || m.actors || '',
-          director: m.director || '',
-          addedAt: Number(m.added) || Number(m.stream_id) || 0,
-          orderIndex: idx,
-          url: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, convertTs),
-          rawUrl: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, false),
-          source: 'xtream',
-        };
-      })
-    : [];
+function mapXtreamMovies(vodStreams, vodCatMap, serverUrl, username, password) {
+  if (!Array.isArray(vodStreams) || vodStreams.length === 0) return [];
+  const base = normalizeServerUrl(serverUrl);
+  const user = encodeURIComponent(username.trim());
+  const pass = encodeURIComponent(password.trim());
+  const prefix = base + '/movie/' + user + '/' + pass + '/';
+
+  return vodStreams.map(function (m, idx) {
+    const ext = m.container_extension || 'mp4';
+    const idStr = String(m.stream_id);
+    return {
+      id: 'xt_movie_' + idStr,
+      streamId: m.stream_id,
+      type: 'movies',
+      title: m.name || 'Movie',
+      group: vodCatMap[String(m.category_id)] || 'Movies',
+      logo: m.stream_icon || '',
+      ext,
+      rating: m.rating || '',
+      cast: m.cast || m.actors || '',
+      director: m.director || '',
+      addedAt: Number(m.added) || Number(m.stream_id) || 0,
+      orderIndex: idx,
+      url: prefix + idStr + '.' + ext,
+      source: 'xtream',
+    };
+  });
 }
 
 function mapXtreamSeries(seriesList, seriesCatMap) {
