@@ -174,7 +174,8 @@ export default function KidsLearningPlayer({
         if (cancelled) return;
         if (idx < count) {
           setActiveCountIdx(idx);
-          const numAudio = idx + 1 <= 20 ? './audio/kids/cnt_' + (idx + 1) + '.mp3' : null;
+          const spokenNum = currentSlide.countdown ? count - idx : idx + 1;
+          const numAudio = spokenNum <= 20 ? './audio/kids/cnt_' + spokenNum + '.mp3' : null;
           playSoundFile(
             numAudio,
             function () {
@@ -275,15 +276,19 @@ export default function KidsLearningPlayer({
     }, 30);
   };
 
+  const count = currentSlide.count || 1;
+  const isCountdown = Boolean(currentSlide.countdown);
+  const tileNumber = function (n) { return isCountdown ? count - n : n + 1; };
+
   const handleTapTile = function (idx) {
     if (externalPauseReason) return;
     setIsPlaying(false);
     setActiveCountIdx(idx);
-    const numAudio = idx + 1 <= 20 ? './audio/kids/cnt_' + (idx + 1) + '.mp3' : currentSlide.audio;
+    const num = tileNumber(idx);
+    const numAudio = num <= 20 ? './audio/kids/cnt_' + num + '.mp3' : currentSlide.audio;
     playSoundFile(numAudio, null, 2000);
   };
 
-  const count = currentSlide.count || 1;
   const visualItems = [];
   for (let i = 0; i < count; i += 1) {
     visualItems.push(i);
@@ -292,9 +297,94 @@ export default function KidsLearningPlayer({
 
   const spotlightText = isStepCounting
     ? activeCountIdx < count
-      ? String(activeCountIdx + 1)
+      ? String(tileNumber(activeCountIdx))
       : (currentSlide.bigBadge || String(count))
     : currentSlide.bigBadge;
+
+  // Group tiles so toddlers can "see" quantities: rows of 5 (6–10) or a full ten + extras (11–20).
+  let tileRows;
+  if (currentSlide.addA && currentSlide.addA < count) {
+    tileRows = [visualItems.slice(0, currentSlide.addA), visualItems.slice(currentSlide.addA)];
+  } else if (count > 10) {
+    tileRows = [visualItems.slice(0, 10), visualItems.slice(10)];
+  } else if (count > 5) {
+    tileRows = [visualItems.slice(0, 5), visualItems.slice(5)];
+  } else {
+    tileRows = [visualItems];
+  }
+  const imgSize = count > 10 ? 70 : count > 5 ? 84 : 108;
+
+  const renderTile = function (n) {
+    let tileClass = 'kids-count-tile';
+    if (isStepCounting) {
+      if (n === activeCountIdx) tileClass += ' active';
+      else if (n < activeCountIdx) tileClass += ' counted';
+      else tileClass += ' waiting';
+    } else {
+      tileClass += ' counted';
+    }
+    return (
+      <button
+        key={n}
+        type="button"
+        data-focusable="true"
+        className={tileClass}
+        onClick={function () { handleTapTile(n); }}
+        aria-label={'Count item ' + tileNumber(n)}
+      >
+        <KidsIllustration kind={mapVisualToKind(currentSlide.visual)} size={imgSize} />
+        {count > 1 && (
+          <span className="kids-count-num">{tileNumber(n)}</span>
+        )}
+      </button>
+    );
+  };
+
+  const renderVisuals = function () {
+    if (currentSlide.shape) {
+      return <div className="kids-pop-item">{renderShapeSvg(currentSlide.shape, currentSlide.colorHex)}</div>;
+    }
+    if (currentSlide.compare) {
+      return (
+        <div className="kids-compare-row">
+          <div className="kids-compare-col kids-pop-item">
+            <KidsIllustration kind={currentSlide.compare.big} size={280} />
+            <div className="kids-compare-label big">BIG</div>
+          </div>
+          <div className="kids-compare-col kids-pop-item">
+            <KidsIllustration kind={currentSlide.compare.small} size={96} />
+            <div className="kids-compare-label">small</div>
+          </div>
+        </div>
+      );
+    }
+    if (currentSlide.addA && currentSlide.addA < count) {
+      const finished = !isStepCounting || activeCountIdx >= count;
+      return (
+        <div className="kids-add-row">
+          <div className="kids-add-group">{tileRows[0].map(renderTile)}</div>
+          <div className="kids-math-sign">+</div>
+          <div className="kids-add-group">{tileRows[1].map(renderTile)}</div>
+          <div className="kids-math-sign">=</div>
+          <div className={'kids-add-result' + (finished ? ' done' : '')}>{finished ? count : '?'}</div>
+        </div>
+      );
+    }
+    return (
+      <div>
+        {tileRows.map(function (row, rIdx) {
+          return (
+            <div key={rIdx} className="kids-tile-row">
+              {row.map(renderTile)}
+            </div>
+          );
+        })}
+        {count > 10 && (
+          <div className="kids-tens-hint">10 + {count - 10} = {count}</div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -331,7 +421,8 @@ export default function KidsLearningPlayer({
             className="tv-btn small danger"
             onClick={function () { stopAllAudioAndTimers(); onClose(); }}
           >
-            ✕ Back to Kids
+            <AppIcon name="close" size={16} style={{ marginRight: 8 }} />
+            Back to Kids
           </button>
         </div>
       </div>
@@ -373,55 +464,8 @@ export default function KidsLearningPlayer({
           </div>
         )}
 
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'center',
-            alignItems: 'center',
-            maxWidth: 1380,
-            marginBottom: 16,
-          }}
-        >
-          {currentSlide.shape ? (
-            <div className="kids-pop-item">{renderShapeSvg(currentSlide.shape, currentSlide.colorHex)}</div>
-          ) : (
-            visualItems.map(function (n) {
-              const isMany = count > 10;
-              const isMed = count > 5;
-              const imgSize = isMany ? 62 : isMed ? 82 : 108;
-
-              let tileClass = 'kids-count-tile';
-              if (isStepCounting) {
-                if (n === activeCountIdx) tileClass += ' active';
-                else if (n < activeCountIdx) tileClass += ' counted';
-                else tileClass += ' waiting';
-              } else {
-                tileClass += ' counted';
-              }
-
-              return (
-                <button
-                  key={n}
-                  type="button"
-                  data-focusable="true"
-                  className={tileClass}
-                  onClick={function () { handleTapTile(n); }}
-                  aria-label={'Count item ' + (n + 1)}
-                >
-                  <KidsIllustration
-                    kind={mapVisualToKind(currentSlide.visual)}
-                    size={imgSize}
-                  />
-                  {count > 1 && (
-                    <span className="kids-count-num">
-                      {n + 1}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
+        <div style={{ maxWidth: 1500, marginBottom: 16 }}>
+          {renderVisuals()}
         </div>
 
         <div
@@ -463,7 +507,8 @@ export default function KidsLearningPlayer({
             className="tv-btn"
             onClick={function () { jumpSlide(slideIndex - 1); }}
           >
-            ◀ Previous
+            <AppIcon name="prev" size={16} style={{ marginRight: 8 }} />
+            Previous
           </button>
           <button
             type="button"
@@ -471,7 +516,8 @@ export default function KidsLearningPlayer({
             className="tv-btn primary"
             onClick={function () { setIsPlaying(!isPlaying); }}
           >
-            {isPlaying ? '⏸ Pause' : '▶ Play'}
+            <AppIcon name={isPlaying ? 'pause' : 'play'} size={16} style={{ marginRight: 8 }} />
+            {isPlaying ? 'Pause' : 'Play'}
           </button>
           <button
             type="button"
@@ -488,7 +534,8 @@ export default function KidsLearningPlayer({
             className="tv-btn"
             onClick={function () { jumpSlide(slideIndex + 1); }}
           >
-            Next ▶
+            Next
+            <AppIcon name="next" size={16} style={{ marginLeft: 8 }} />
           </button>
         </div>
       </div>

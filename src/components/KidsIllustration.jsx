@@ -1,73 +1,26 @@
 import React from 'react';
 
-const EMOJI_SVG_MAP = {
-  '⭐': 'star',
-  '🌟': 'star',
-  '🍎': 'apple',
-  '🦆': 'duck',
-  '🚗': 'car',
-  '🏎️': 'car',
-  '🌸': 'flower',
-  '🎈': 'balloon',
-  '🍓': 'strawberry',
-  '🐝': 'bee',
-  '🚀': 'rocket',
-  '🦁': 'lion',
-  '🐱': 'cat',
-  '🐶': 'dog',
-  '🐄': 'cow',
-  '🐘': 'elephant',
-  '🐦': 'bird',
-  '🐟': 'fish',
-  '🐑': 'sheep',
-  '🍪': 'cookie',
-  '🏆': 'trophy',
-  '🦋': 'butterfly',
-  '🍌': 'banana',
-  '🍉': 'watermelon',
-  '🥭': 'mango',
-  '🍇': 'grapes',
-  '🥕': 'carrot',
-  '🥛': 'milk',
-  '🎁': 'gift',
-  '☀️': 'sun',
-  '🌙': 'moon',
-  '⚽': 'soccer',
-  '🎻': 'violin',
-  '🏠': 'house',
-  '🐴': 'horse',
-  '🦊': 'fox',
-  '👑': 'crown',
-  '🦉': 'owl',
-  '🐧': 'penguin',
-  '🪺': 'nest',
-  '🍊': 'orange',
-  '🪀': 'yoyo',
-  '🐳': 'whale',
-  '🐸': 'frog',
-  '🌈': 'rainbow',
-  '🎶': 'music',
-  '🧃': 'juice',
-  '🪁': 'kite',
-  '🍦': 'icecream',
-  '🚂': 'train',
-  '☂️': 'umbrella',
-  '🦓': 'zebra',
-  '🐪': 'camel',
-  '🔷': 'shapes',
-};
+export const SVG_KINDS = [
+  'star', 'apple', 'duck', 'car', 'flower', 'balloon', 'strawberry', 'bee', 'rocket', 'lion', 'cat', 'dog',
+  'cow', 'elephant', 'bird', 'fish', 'sheep', 'cookie', 'trophy', 'butterfly', 'banana', 'watermelon',
+  'mango', 'grapes', 'carrot', 'milk', 'gift', 'sun', 'moon', 'speaker', 'soccer', 'violin', 'house',
+  'horse', 'fox', 'crown', 'owl', 'penguin', 'nest', 'orange', 'yoyo', 'whale', 'frog', 'rainbow', 'music',
+  'juice', 'kite', 'icecream', 'train', 'umbrella', 'zebra', 'camel', 'shapes', 'mouse', 'hands', 'heart',
+  'handshake', 'sparkle', 'wave', 'stophand', 'numbers',
+];
 
+/** Lesson/game data stores SVG kind names directly (no emoji keys — they render as boxes on webOS 4.0). */
 export function mapVisualToKind(visual) {
-  return EMOJI_SVG_MAP[visual] || visual;
+  return visual;
 }
 
 export function hasSvgIllustration(visual) {
-  return Boolean(EMOJI_SVG_MAP[visual]);
+  return SVG_KINDS.indexOf(mapVisualToKind(visual)) !== -1;
 }
 
 /**
  * Crisp inline SVG cartoon illustrations for LG webOS 4.0 (Chromium 53).
- * Avoids newer Unicode emojis (like Duck, Butterfly, Teddy) that render blank on 2018 TVs.
+ * Replaces Unicode emojis (which render as blank boxes on 2018 LG TVs) with drawn artwork.
  */
 export default function KidsIllustration({ kind, size = 100 }) {
   const s = size;
@@ -712,7 +665,95 @@ export default function KidsIllustration({ kind, size = 100 }) {
         </svg>
       );
 
+    case 'mouse':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <path d="M80 70 Q96 66 92 50" fill="none" stroke="#f9a8d4" strokeWidth="4" strokeLinecap="round" />
+          <ellipse cx="54" cy="66" rx="28" ry="18" fill="#9ca3af" />
+          <circle cx="30" cy="30" r="14" fill="#9ca3af" />
+          <circle cx="30" cy="30" r="8" fill="#f9a8d4" />
+          <circle cx="58" cy="30" r="14" fill="#9ca3af" />
+          <circle cx="58" cy="30" r="8" fill="#f9a8d4" />
+          <ellipse cx="44" cy="52" rx="22" ry="19" fill="#d1d5db" />
+          <circle cx="37" cy="48" r="3.5" fill="#1e293b" />
+          <circle cx="53" cy="48" r="3.5" fill="#1e293b" />
+          <circle cx="45" cy="58" r="4" fill="#f472b6" />
+          <path d="M30 60 L18 58 M30 64 L18 66 M60 60 L72 58 M60 64 L72 66" stroke="#4b5563" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'hands':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <path d="M48 88 L48 46 C48 34 40 22 34 16 C30 12 25 15 27 21 L32 40 L22 30 C18 26 13 30 16 35 L28 58 C32 66 32 76 30 88 Z" fill="#fcd34d" stroke="#d97706" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M52 88 L52 46 C52 34 60 22 66 16 C70 12 75 15 73 21 L68 40 L78 30 C82 26 87 30 84 35 L72 58 C68 66 68 76 70 88 Z" fill="#fcd34d" stroke="#d97706" strokeWidth="3" strokeLinejoin="round" />
+          <circle cx="50" cy="8" r="4" fill="#fde68a" />
+          <circle cx="20" cy="12" r="3" fill="#fde68a" />
+          <circle cx="80" cy="12" r="3" fill="#fde68a" />
+        </svg>
+      );
+
+    case 'heart':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <path d="M50 88 C20 66 8 48 8 32 C8 18 19 9 31 9 C40 9 46 14 50 21 C54 14 60 9 69 9 C81 9 92 18 92 32 C92 48 80 66 50 88 Z" fill="#f43f5e" stroke="#be123c" strokeWidth="3" />
+          <ellipse cx="30" cy="30" rx="7" ry="10" transform="rotate(-30 30 30)" fill="rgba(255,255,255,0.35)" />
+        </svg>
+      );
+
+    case 'handshake':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <rect x="4" y="38" width="20" height="30" rx="5" fill="#38bdf8" />
+          <rect x="76" y="38" width="20" height="30" rx="5" fill="#f59e0b" />
+          <path d="M22 42 L44 34 C50 32 54 34 58 38 L66 46 C70 50 66 56 61 53 L52 47" fill="#fcd34d" stroke="#b45309" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M78 44 L62 38 L40 52 C36 55 38 61 43 60 L48 58 L52 62 C55 65 59 64 60 61 L64 64 C67 67 71 65 71 61 L74 62 C78 62 79 58 77 55 L78 44 Z" fill="#fde68a" stroke="#b45309" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M22 64 L40 74 C44 76 48 74 48 70" fill="none" stroke="#b45309" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'sparkle':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <path d="M46 8 L54 38 L84 46 L54 54 L46 84 L38 54 L8 46 L38 38 Z" fill="#facc15" stroke="#f59e0b" strokeWidth="2.5" strokeLinejoin="round" />
+          <path d="M80 8 L83 18 L93 21 L83 24 L80 34 L77 24 L67 21 L77 18 Z" fill="#fde68a" />
+          <path d="M80 66 L82 74 L90 76 L82 78 L80 86 L78 78 L70 76 L78 74 Z" fill="#fde68a" />
+        </svg>
+      );
+
+    case 'wave':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <path d="M30 90 C18 80 14 66 16 56 L22 40 C24 34 31 36 30 42 L28 52 L34 20 C35 13 44 14 43 21 L40 44 L46 14 C47 7 56 8 55 15 L51 44 L58 20 C60 13 68 15 66 22 L60 48 L68 36 C72 30 80 35 76 41 L62 70 C56 82 46 92 30 90 Z" fill="#fcd34d" stroke="#d97706" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M80 18 Q88 24 86 34 M86 10 Q98 20 94 36" fill="none" stroke="#38bdf8" strokeWidth="3.5" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'stophand':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <path d="M28 88 C20 78 18 68 18 58 L18 40 C18 34 26 34 26 40 L26 52 L26 22 C26 15 35 15 35 22 L35 48 L36 14 C36 7 46 7 46 14 L46 48 L48 18 C48 11 58 11 58 18 L57 50 L62 40 C66 33 75 37 72 44 L62 72 C58 82 50 90 40 90 Z" fill="#fca5a5" stroke="#dc2626" strokeWidth="3" strokeLinejoin="round" />
+        </svg>
+      );
+
+    case 'numbers':
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <rect x="4" y="54" width="28" height="28" rx="6" fill="#ef4444" />
+          <rect x="36" y="38" width="28" height="28" rx="6" fill="#38bdf8" />
+          <rect x="68" y="22" width="28" height="28" rx="6" fill="#22c55e" />
+          <path d="M15 62 L19 59 L19 76" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M44 46 C46 42 56 42 56 48 C56 53 45 56 44 60 L56 60" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M76 28 C80 25 88 26 88 31 C88 35 83 36 81 36 C84 36 89 37 89 41 C89 46 80 47 76 44" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+
     default:
-      return <span style={{ fontSize: Math.round(s * 0.78), lineHeight: 1 }}>{kind || '★'}</span>;
+      // Never render raw text/emoji (shows as empty boxes on LG webOS 4.0) — fall back to a star.
+      return (
+        <svg width={s} height={s} viewBox="0 0 100 100">
+          <polygon points="50,8 63,35 93,39 71,60 76,90 50,76 24,90 29,60 7,39 37,35" fill="#facc15" stroke="#f59e0b" strokeWidth="4" strokeLinejoin="round" />
+        </svg>
+      );
   }
 }

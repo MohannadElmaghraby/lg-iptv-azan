@@ -12,6 +12,7 @@ import SettingsView from './components/SettingsView.jsx';
 import VideoPlayer from './components/VideoPlayer.jsx';
 import KidsLearningPlayer from './components/KidsLearningPlayer.jsx';
 import KidsGamePlayer from './components/KidsGamePlayer.jsx';
+import KidsCountingStudio from './components/KidsCountingStudio.jsx';
 import AzanOverlay from './components/AzanOverlay.jsx';
 import KidsLockOverlay from './components/KidsLockOverlay.jsx';
 import { ResumePromptModal, SeriesModal } from './components/SeriesModal.jsx';
@@ -1118,6 +1119,10 @@ export default function App() {
                 onStartGame={function (game) {
                   setActiveGame(game);
                 }}
+                onStartCounting={function (activity) {
+                  setActiveGame(activity);
+                }}
+                refreshKey={activeLesson || activeGame ? 1 : 0}
                 onLoadKidsM3u={function (url) {
                   handleLoadM3uUrl(url).then(function () {
                     setActiveTab('live');
@@ -1223,8 +1228,17 @@ export default function App() {
         />
       )}
 
+      {/* Fullscreen Counting Studio (animal counting activities) */}
+      {activeGame && activeGame.mode && (
+        <KidsCountingStudio
+          activity={activeGame}
+          externalPauseReason={externalPauseReason}
+          onClose={function () { setActiveGame(null); }}
+        />
+      )}
+
       {/* Fullscreen Preschool Interactive Game */}
-      {activeGame && (
+      {activeGame && !activeGame.mode && (
         <KidsGamePlayer
           game={activeGame}
           externalPauseReason={externalPauseReason}

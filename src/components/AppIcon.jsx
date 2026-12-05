@@ -206,6 +206,50 @@ export default function AppIcon({ name, size = 24, color, style }) {
         </svg>
       );
 
+    case 'play':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <polygon points="6,4 20,12 6,20" fill={color || 'currentColor'} />
+        </svg>
+      );
+
+    case 'pause':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <rect x="5" y="4" width="5" height="16" rx="1.5" fill={color || 'currentColor'} />
+          <rect x="14" y="4" width="5" height="16" rx="1.5" fill={color || 'currentColor'} />
+        </svg>
+      );
+
+    case 'prev':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <polygon points="18,4 4,12 18,20" fill={color || 'currentColor'} />
+        </svg>
+      );
+
+    case 'next':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <polygon points="6,4 20,12 6,20" fill={color || 'currentColor'} />
+        </svg>
+      );
+
+    case 'close':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <path d="M5 5 L19 19 M19 5 L5 19" stroke={color || 'currentColor'} strokeWidth="3.2" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'replay':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <path d="M5 12 A7 7 0 1 0 8 6.3" fill="none" stroke={color || 'currentColor'} strokeWidth="2.8" strokeLinecap="round" />
+          <polygon points="4,2 10,5 5,9" fill={color || 'currentColor'} />
+        </svg>
+      );
+
     default:
       return null;
   }

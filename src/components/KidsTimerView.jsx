@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { KIDS_LEARNING_LESSONS, KIDS_PLAYLIST_PRESETS } from '../data/kidsLessons.js';
 import { KIDS_GAMES } from '../data/kidsGames.js';
+import { COUNTING_ACTIVITIES } from '../data/kidsCounting.js';
+import { readStars, resetStars, readActivePlayer, writeActivePlayer, KIDS_PLAYERS } from '../utils/kidsStars.js';
 import { formatPlaybackTime } from '../utils/watchProgress.js';
 import { speakAsserAndEyadGreeting } from '../utils/kidsGreeting.js';
 import { readStorage, writeStorage } from '../utils/storage.js';
@@ -25,8 +27,10 @@ export default function KidsTimerView({
   onChangePin,
   onStartLesson,
   onStartGame,
+  onStartCounting,
   onLoadKidsM3u,
   loadingM3u,
+  refreshKey,
 }) {
   const [newPin, setNewPin] = useState(parentPin || '0000');
   const [pinMsg, setPinMsg] = useState('');
@@ -34,6 +38,62 @@ export default function KidsTimerView({
     return readStorage(AUTO_GREET_KEY, true);
   });
   const [greetPulseKey, setGreetPulseKey] = useState(1);
+  const [stars, setStars] = useState(readStars);
+  const [playerId, setPlayerId] = useState(readActivePlayer);
+  const [confirmResetStars, setConfirmResetStars] = useState(false);
+
+  // Re-read the star chart whenever a lesson/game/studio overlay closes.
+  useEffect(function () {
+    setStars(readStars());
+    setPlayerId(readActivePlayer());
+  }, [refreshKey]);
+
+  const choosePlayer = function (id) {
+    setPlayerId(id);
+    writeActivePlayer(id);
+  };
+
+  const handleResetStars = function () {
+    if (!confirmResetStars) {
+      setConfirmResetStars(true);
+      setTimeout(function () { setConfirmResetStars(false); }, 4000);
+      return;
+    }
+    setConfirmResetStars(false);
+    setStars(resetStars());
+  };
+
+  const renderStickerCard = function (id, label, ar, color, svg, total) {
+    const stickers = [];
+    const shown = total % 10;
+    for (let i = 0; i < 10; i += 1) {
+      stickers.push(
+        <span key={i} className="kids-sticker">
+          <AppIcon name="star" size={26} color={i < shown ? '#facc15' : '#334155'} />
+        </span>
+      );
+    }
+    const trophies = Math.floor(total / 10);
+    return (
+      <div className="kids-star-card" style={{ borderColor: color }}>
+        <span className="kids-star-card-avatar"><KidsIllustration kind={svg} size={64} /></span>
+        <div>
+          <div className="kids-star-card-name" style={{ color: color }}>
+            {label} <span dir="rtl" style={{ marginLeft: 6 }}>{ar}</span>
+          </div>
+          <div className="kids-star-card-total">
+            {total} stars
+            {trophies > 0 && (
+              <span style={{ marginLeft: 12 }}>
+                <KidsIllustration kind="trophy" size={24} /> x {trophies}
+              </span>
+            )}
+          </div>
+          <div className="kids-sticker-row">{stickers}</div>
+        </div>
+      </div>
+    );
+  };
 
   useEffect(function () {
     if (autoGreet) {
@@ -133,60 +193,64 @@ export default function KidsTimerView({
             )}
           </div>
         </div>
-      </div>
 
-      {/* Screen-Time Limit & Parent PIN */}
-      <div className="panel">
-        <div className="section-header" style={{ marginBottom: 14 }}>
-          <div>
-            <h3 className="section-title">Watch Timer &amp; Parent PIN</h3>
-            <div className="section-subtitle">
-              When the timer reaches 00:00, any playing video pauses automatically until the Parent PIN (default 0000) is entered.
+        <div className="kids-star-chart">
+          {renderStickerCard('asser', 'Asser', 'آسر', '#f0c94d', 'lion', stars.asser)}
+          {renderStickerCard('eyad', 'Eyad', 'إياد', '#38bdf8', 'penguin', stars.eyad)}
+          <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div style={{ fontSize: 18, fontWeight: 800, color: '#cbd5e1', marginBottom: 8 }}>Who is playing?</div>
+            <div className="btn-row">
+              {KIDS_PLAYERS.map(function (pl) {
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    data-focusable="true"
+                    className={'chip' + (playerId === pl.id ? ' active' : '')}
+                    onClick={function () { choosePlayer(pl.id); }}
+                  >
+                    {pl.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
-          {kidsTimer.active && (
-            <button type="button" data-focusable="true" className="tv-btn small danger" onClick={onStopTimer}>
-              Stop Timer
-            </button>
-          )}
         </div>
+      </div>
 
-        <div className="btn-row" style={{ marginBottom: 18 }}>
-          {TIMER_PRESETS.map(function (p) {
-            return (
-              <button
-                key={p.label}
-                type="button"
-                data-focusable="true"
-                className={'tv-btn' + (p.seconds === 10 ? '' : ' primary')}
-                onClick={function () { onStartTimer(p.seconds); }}
-              >
-                <AppIcon name="timer" size={18} style={{ marginRight: 8 }} />
-                Start {p.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="form-row" style={{ alignItems: 'flex-end', marginBottom: 0 }}>
-          <div className="form-field" style={{ maxWidth: 260, marginBottom: 0 }}>
-            <label className="form-label">4-Digit Parent PIN</label>
-            <input
-              type="password"
-              maxLength={4}
-              data-focusable="true"
-              className="tv-input"
-              value={newPin}
-              onChange={function (e) { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); }}
-            />
+      {/* Counting Studio for Asser & Eyad */}
+      <div className="section-header">
+        <div>
+          <h3 className="section-title">
+            <KidsIllustration kind="numbers" size={30} />
+            <span style={{ marginLeft: 10 }}>Counting Studio — Learn Numbers With Animals</span>
+          </h3>
+          <div className="section-subtitle">
+            Count, choose, find the missing number, blast off a rocket, compare groups, and add together — every correct answer earns a star!
           </div>
-          <button type="button" data-focusable="true" className="tv-btn" style={{ marginBottom: 0 }} onClick={handleSavePin}>
-            Save Parent PIN
-          </button>
-          {pinMsg && (
-            <span style={{ marginLeft: 14, color: '#6ee7b7', fontSize: 15, fontWeight: 700 }}>{pinMsg}</span>
-          )}
         </div>
+      </div>
+
+      <div className="kids-activity-row">
+        {COUNTING_ACTIVITIES.map(function (act) {
+          return (
+            <button
+              key={act.id}
+              type="button"
+              data-focusable="true"
+              className="kids-activity-tile"
+              style={{ borderColor: act.accent, background: 'linear-gradient(180deg, ' + act.accent + '33 0%, rgba(11, 14, 22, 0.98) 70%)' }}
+              onClick={function () { if (onStartCounting) onStartCounting(act); }}
+            >
+              <span className="kids-activity-art">
+                <KidsIllustration kind={act.svgIcon} size={112} />
+              </span>
+              <span className="kids-activity-title">{act.title}</span>
+              <span className="kids-activity-ar" dir="rtl">{act.arTitle}</span>
+              <span className="kids-activity-badge" style={{ color: act.accent }}>{act.badge}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Interactive Preschool Games for Asser & Eyad */}
@@ -257,7 +321,7 @@ export default function KidsTimerView({
 
       <div className="cards-grid" style={{ marginBottom: 24 }}>
         {KIDS_LEARNING_LESSONS.map(function (lesson) {
-          const thumbVisual = lesson.slides[0] && (lesson.slides[0].visual || '🔷');
+          const thumbVisual = lesson.slides[0] && (lesson.slides[0].visual || 'shapes');
           return (
             <div className="media-card-wrap" key={lesson.id} style={{ width: 280 }}>
               <button
@@ -309,10 +373,74 @@ export default function KidsTimerView({
                 disabled={loadingM3u}
                 onClick={function () { onLoadKidsM3u(preset.url, preset.title); }}
               >
-                {loadingM3u ? 'Loading...' : '▶ Load ' + preset.title}
+                {!loadingM3u && <AppIcon name="play" size={16} style={{ marginRight: 8 }} />}
+                {loadingM3u ? 'Loading...' : 'Load ' + preset.title}
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* Screen-Time Limit & Parent PIN */}
+      <div className="panel kids-parent-zone">
+        <div className="section-header" style={{ marginBottom: 14 }}>
+          <div>
+            <h3 className="section-title">Parent Zone — Watch Timer &amp; Parent PIN</h3>
+            <div className="section-subtitle">
+              When the timer reaches 00:00, any playing video pauses automatically until the Parent PIN (default 0000) is entered.
+            </div>
+          </div>
+          {kidsTimer.active && (
+            <button type="button" data-focusable="true" className="tv-btn small danger" onClick={onStopTimer}>
+              Stop Timer
+            </button>
+          )}
+        </div>
+
+        <div className="btn-row" style={{ marginBottom: 18 }}>
+          {TIMER_PRESETS.map(function (p) {
+            return (
+              <button
+                key={p.label}
+                type="button"
+                data-focusable="true"
+                className={'tv-btn' + (p.seconds === 10 ? '' : ' primary')}
+                onClick={function () { onStartTimer(p.seconds); }}
+              >
+                <AppIcon name="timer" size={18} style={{ marginRight: 8 }} />
+                Start {p.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="form-row" style={{ alignItems: 'flex-end', marginBottom: 0 }}>
+          <div className="form-field" style={{ maxWidth: 260, marginBottom: 0 }}>
+            <label className="form-label">4-Digit Parent PIN</label>
+            <input
+              type="password"
+              maxLength={4}
+              data-focusable="true"
+              className="tv-input"
+              value={newPin}
+              onChange={function (e) { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); }}
+            />
+          </div>
+          <button type="button" data-focusable="true" className="tv-btn" style={{ marginBottom: 0 }} onClick={handleSavePin}>
+            Save Parent PIN
+          </button>
+          <button
+            type="button"
+            data-focusable="true"
+            className={'tv-btn' + (confirmResetStars ? ' danger' : '')}
+            style={{ marginBottom: 0, marginLeft: 12 }}
+            onClick={handleResetStars}
+          >
+            {confirmResetStars ? 'Press again to reset all stars' : 'Reset Star Chart'}
+          </button>
+          {pinMsg && (
+            <span style={{ marginLeft: 14, color: '#6ee7b7', fontSize: 15, fontWeight: 700 }}>{pinMsg}</span>
+          )}
         </div>
       </div>
     </div>

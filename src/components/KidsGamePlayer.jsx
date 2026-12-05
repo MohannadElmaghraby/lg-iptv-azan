@@ -1,17 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { WEBOS_KEYS } from '../utils/spatialNav.js';
-import { stopKidsVoice } from '../utils/kidsGreeting.js';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { WEBOS_KEYS, focusElement } from '../utils/spatialNav.js';
+import { playKidsClip, playKidsSequence, stopKidsAudio } from '../utils/kidsAudio.js';
+import { addStars, readStars, readActivePlayer, writeActivePlayer, KIDS_PLAYERS } from '../utils/kidsStars.js';
+import { STARS_PER_CELEBRATION, countClip, clip, praiseClip, tryAgainClip, shuffle } from '../data/kidsCounting.js';
 import KidsIllustration from './KidsIllustration.jsx';
 import AppIcon from './AppIcon.jsx';
 import WebOSKeepAwake from './WebOSKeepAwake.jsx';
+import { Celebration } from './KidsCountingStudio.jsx';
 
 const KIDS_GAME_IDLE_SLEEP_MS = 5 * 60 * 1000;
-
-const PLAYERS = [
-  { id: 'asser', label: 'Asser (آسر)' },
-  { id: 'eyad', label: 'Eyad (إياد)' },
-  { id: 'both', label: 'Asser & Eyad' },
-];
 
 export default function KidsGamePlayer({
   game,
@@ -19,66 +16,61 @@ export default function KidsGamePlayer({
   onTriggerTestAzan,
   onClose,
 }) {
-  const [playerId, setPlayerId] = useState('both');
+  const [playerId, setPlayerId] = useState(readActivePlayer);
   const [roundIdx, setRoundIdx] = useState(0);
-  const [stars, setStars] = useState(0);
+  const [sessionStars, setSessionStars] = useState(0);
+  const [totals, setTotals] = useState(readStars);
   const [feedback, setFeedback] = useState(null);
   const [lockedInput, setLockedInput] = useState(false);
-  const audioRef = useRef(null);
+  const [wrongIds, setWrongIds] = useState([]);
+  const [helpIdx, setHelpIdx] = useState(-1);
+  const [hintId, setHintId] = useState(null);
+  const [celebrating, setCelebrating] = useState(false);
   const nextTimerRef = useRef(null);
+  const aliveRef = useRef(true);
+  const roundTokenRef = useRef(0);
 
   const rounds = (game && game.rounds) || [];
   const round = rounds[roundIdx] || rounds[0];
+  const isCountingGame = Boolean(game && game.id === 'game_count_tap');
 
-  const stopGameAudio = function () {
-    stopKidsVoice();
-    if (audioRef.current) {
-      try {
-        audioRef.current.pause();
-        audioRef.current.currentTime = 0;
-      } catch (e) { /* ignore */ }
-      audioRef.current = null;
-    }
-  };
-
-  const playClip = function (src, onEnded) {
-    stopGameAudio();
-    if (!src) {
-      if (onEnded) onEnded();
-      return;
-    }
-    try {
-      const a = new Audio(src);
-      a.volume = 1.0;
-      audioRef.current = a;
-      if (onEnded) a.addEventListener('ended', onEnded);
-      a.addEventListener('error', function () {
-        if (onEnded) onEnded();
-      });
-      const p = a.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(function () { /* ignore */ });
-      }
-    } catch (e) {
-      if (onEnded) onEnded();
-    }
-  };
+  // Shuffle answer positions every round so toddlers can't memorize "the right one is in the middle".
+  const choiceOrder = useMemo(function () { return round ? shuffle(round.choices) : []; }, [game && game.id, roundIdx]);
 
   useEffect(function () {
+    aliveRef.current = true;
+    return function () {
+      aliveRef.current = false;
+      stopKidsAudio();
+      if (nextTimerRef.current) clearTimeout(nextTimerRef.current);
+    };
+  }, []);
+
+  useEffect(function () {
+    roundTokenRef.current += 1;
     setFeedback(null);
     setLockedInput(false);
+    setWrongIds([]);
+    setHelpIdx(-1);
+    setHintId(null);
     if (!externalPauseReason && round && round.audio) {
-      playClip(round.audio);
+      playKidsClip(round.audio);
     }
+    const t = setTimeout(function () {
+      const first = document.querySelector('[data-modal-scope="kids-game"] .kids-choice-btn');
+      if (first) focusElement(first);
+    }, 80);
     return function () {
-      stopGameAudio();
+      clearTimeout(t);
+      stopKidsAudio();
       if (nextTimerRef.current) clearTimeout(nextTimerRef.current);
     };
   }, [game && game.id, roundIdx]);
 
   useEffect(function () {
     if (externalPauseReason) {
-      stopGameAudio();
+      stopKidsAudio();
+      setHelpIdx(-1);
       if (nextTimerRef.current) {
         clearTimeout(nextTimerRef.current);
         nextTimerRef.current = null;
@@ -88,53 +80,99 @@ export default function KidsGamePlayer({
   }, [externalPauseReason]);
 
   useEffect(function () {
+    if (celebrating) playKidsSequence([clip('cs_celebrate_en'), clip('cs_celebrate_ar')]);
+  }, [celebrating]);
+
+  const goNextRound = function () {
+    setRoundIdx(function (idx) { return (idx + 1) % rounds.length; });
+  };
+
+  const finishCelebration = function () {
+    stopKidsAudio();
+    setCelebrating(false);
+    goNextRound();
+  };
+
+  useEffect(function () {
     const onKeyDown = function (e) {
       if (externalPauseReason) return;
       const code = e.keyCode || e.which;
       if (code === WEBOS_KEYS.BACK || code === WEBOS_KEYS.ESCAPE || code === WEBOS_KEYS.STOP) {
         e.preventDefault();
-        stopGameAudio();
+        if (celebrating) {
+          finishCelebration();
+          return;
+        }
+        stopKidsAudio();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return function () { window.removeEventListener('keydown', onKeyDown); };
-  }, [externalPauseReason, onClose]);
+  }, [externalPauseReason, onClose, celebrating]);
 
   if (!game || !round) return null;
 
+  const count = round.count || 1;
+  const helping = helpIdx >= 0;
+
+  const runCountTogether = function (correctChoice) {
+    const token = roundTokenRef.current;
+    const step = function (i) {
+      if (!aliveRef.current || token !== roundTokenRef.current) return;
+      if (i >= count) {
+        setHelpIdx(-1);
+        setHintId(correctChoice.id);
+        return;
+      }
+      setHelpIdx(i);
+      playKidsClip(countClip(i + 1), function () { step(i + 1); }, { maxMs: 1100, gapMs: 60 });
+    };
+    playKidsClip(clip('cs_count_together'), function () { step(0); });
+  };
+
   const handleChoiceClick = function (choice) {
-    if (lockedInput || externalPauseReason) return;
+    if (lockedInput || externalPauseReason || helping || celebrating) return;
 
     if (choice.correct) {
       setLockedInput(true);
-      const nextStars = stars + 1;
-      setStars(nextStars);
-      setFeedback({
-        ok: true,
-        text: '★ Good Job!',
+      setHintId(null);
+      const nextTotals = addStars(playerId, 1);
+      setTotals(nextTotals);
+      const nextSession = sessionStars + 1;
+      setSessionStars(nextSession);
+      const celebrate = nextSession % STARS_PER_CELEBRATION === 0;
+      setFeedback({ ok: true, text: 'Good Job!' });
+      playKidsClip(praiseClip(playerId), function () {
+        if (!aliveRef.current) return;
+        nextTimerRef.current = setTimeout(function () {
+          if (celebrate) setCelebrating(true);
+          else goNextRound();
+        }, 600);
       });
-      playClip('./audio/kids/game_good_job.mp3');
-
-      nextTimerRef.current = setTimeout(function () {
-        setRoundIdx(function (idx) { return (idx + 1) % rounds.length; });
-      }, 1700);
     } else {
-      setFeedback({
-        ok: false,
-        text: 'Try Again!',
-      });
-      playClip('./audio/kids/game_try_again.mp3');
+      setWrongIds(wrongIds.concat([choice.id]));
+      setFeedback({ ok: false, text: 'Try Again!' });
+      const correctChoice = round.choices.filter(function (c) { return c.correct; })[0];
+      if (isCountingGame && correctChoice) {
+        playKidsClip(tryAgainClip(), function () { runCountTogether(correctChoice); });
+      } else {
+        playKidsClip(tryAgainClip());
+      }
     }
   };
 
-  const count = round.count || 1;
+  const choosePlayer = function (id) {
+    setPlayerId(id);
+    writeActivePlayer(id);
+  };
+
   const visualItems = [];
-  for (let i = 0; i < count; i += 1) {
-    visualItems.push(i);
-  }
+  for (let i = 0; i < count; i += 1) visualItems.push(i);
+  const visualRows = count > 5 ? [visualItems.slice(0, 5), visualItems.slice(5)] : [visualItems];
 
   const accent = game.accent || '#38bdf8';
+  const progress = sessionStars % STARS_PER_CELEBRATION;
 
   return (
     <div
@@ -146,20 +184,27 @@ export default function KidsGamePlayer({
 
       {/* Top Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ fontSize: 15, color: accent, fontWeight: 800 }}>
-            {game.badge} • Round {roundIdx + 1} / {rounds.length}
-          </div>
-          <h2 style={{ fontSize: 30, margin: '4px 0 0 0' }}>
-            {game.title}{' '}
-            <span style={{ fontSize: 22, color: '#98a2b3', marginLeft: 10 }} dir="rtl">
-              {game.arTitle}
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          {game.svgIcon && (
+            <span style={{ display: 'inline-flex', marginRight: 16 }}>
+              <KidsIllustration kind={game.svgIcon} size={56} />
             </span>
-          </h2>
+          )}
+          <div>
+            <div style={{ fontSize: 15, color: accent, fontWeight: 800 }}>
+              {game.badge} • Round {roundIdx + 1} / {rounds.length}
+            </div>
+            <h2 style={{ fontSize: 30, margin: '4px 0 0 0' }}>
+              {game.title}{' '}
+              <span style={{ fontSize: 22, color: '#98a2b3', marginLeft: 10 }} dir="rtl">
+                {game.arTitle}
+              </span>
+            </h2>
+          </div>
         </div>
 
         <div className="btn-row" style={{ alignItems: 'center' }}>
-          {PLAYERS.map(function (pl) {
+          {KIDS_PLAYERS.map(function (pl) {
             return (
               <button
                 key={pl.id}
@@ -167,26 +212,21 @@ export default function KidsGamePlayer({
                 data-focusable="true"
                 className={'chip' + (playerId === pl.id ? ' active' : '')}
                 style={{ marginBottom: 0 }}
-                onClick={function () { setPlayerId(pl.id); }}
+                onClick={function () { choosePlayer(pl.id); }}
               >
                 {pl.label}
               </button>
             );
           })}
 
-          <div
-            style={{
-              padding: '9px 18px',
-              marginRight: 10,
-              borderRadius: 999,
-              backgroundColor: 'rgba(212, 175, 55, 0.16)',
-              border: '2px solid #f0c94d',
-              fontSize: 20,
-              fontWeight: 900,
-              color: '#f7dc7a',
-            }}
-          >
-            ★ {stars} Stars
+          <div className="cs-star-meter" aria-label="Stars toward celebration">
+            {[0, 1, 2, 3, 4].map(function (i) {
+              return (
+                <span key={i} className={'cs-star-slot' + (i < progress ? ' on' : '')}>
+                  <AppIcon name="star" size={28} color={i < progress ? '#facc15' : '#334155'} />
+                </span>
+              );
+            })}
           </div>
 
           {onTriggerTestAzan && (
@@ -199,9 +239,10 @@ export default function KidsGamePlayer({
             data-focusable="true"
             className="tv-btn small danger"
             style={{ marginBottom: 0 }}
-            onClick={function () { stopGameAudio(); onClose(); }}
+            onClick={function () { stopKidsAudio(); onClose(); }}
           >
-            ✕ Exit Game
+            <AppIcon name="close" size={16} style={{ marginRight: 8 }} />
+            Exit Game
           </button>
         </div>
       </div>
@@ -210,6 +251,7 @@ export default function KidsGamePlayer({
       <div
         key={game.id + '_' + roundIdx}
         style={{
+          position: 'relative',
           flex: 1,
           display: 'flex',
           flexDirection: 'column',
@@ -221,22 +263,29 @@ export default function KidsGamePlayer({
           background: 'radial-gradient(circle at center, rgba(20, 32, 54, 0.95) 0%, rgba(8, 12, 22, 0.99) 75%)',
           border: '3px solid ' + (feedback ? (feedback.ok ? '#10b981' : '#f59e0b') : accent),
           padding: '24px 36px',
+          overflow: 'hidden',
         }}
       >
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', marginBottom: 18 }}>
-          {visualItems.map(function (n) {
-            const sz = count > 6 ? 88 : count > 3 ? 102 : 118;
+        <div style={{ marginBottom: 18 }}>
+          {visualRows.map(function (row, rIdx) {
             return (
-              <div key={n} className="kids-pop-item" style={{ margin: '6px 12px' }}>
-                {round.svg ? (
-                  <KidsIllustration kind={round.svg} size={sz} />
-                ) : (
-                  <span style={{ fontSize: Math.round(sz * 0.8), lineHeight: 1.1 }}>{round.visual}</span>
-                )}
+              <div key={rIdx} className="cs-animal-row">
+                {row.map(function (n) {
+                  const sz = count > 6 ? 92 : count > 3 ? 104 : 120;
+                  let cls = 'cs-animal kids-pop-item';
+                  if (helping) cls += n <= helpIdx ? ' lit' : ' dim';
+                  if (helping && n === helpIdx) cls += ' current';
+                  return (
+                    <div key={n} className={cls}>
+                      <KidsIllustration kind={round.svg || 'star'} size={sz} />
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
         </div>
+        {helping && <div key={helpIdx} className="cs-help-number kids-pop-item" style={{ marginLeft: 0, fontSize: 90 }}>{helpIdx + 1}</div>}
 
         <div style={{ fontSize: 38, fontWeight: 800, color: '#f5f7fa', marginBottom: 6 }}>
           {round.prompt}
@@ -251,7 +300,7 @@ export default function KidsGamePlayer({
             data-focusable="true"
             className="tv-btn primary"
             style={{ marginBottom: 0 }}
-            onClick={function () { if (round.audio) playClip(round.audio); }}
+            onClick={function () { if (round.audio && !helping) playKidsClip(round.audio); }}
           >
             <AppIcon name="speaker" size={20} style={{ marginRight: 8 }} />
             Hear Question
@@ -262,6 +311,8 @@ export default function KidsGamePlayer({
           <div
             className="kids-pop-item"
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
               padding: '12px 28px',
               borderRadius: 999,
               fontSize: 28,
@@ -271,20 +322,27 @@ export default function KidsGamePlayer({
               color: feedback.ok ? '#6ee7b7' : '#fde68a',
             }}
           >
+            {feedback.ok && <AppIcon name="star" size={28} style={{ marginRight: 10 }} />}
             {feedback.text}
           </div>
         )}
+
+        {celebrating && <Celebration playerId={playerId} totals={totals} onDone={finishCelebration} />}
       </div>
 
-      {/* 3 Big Visual Voice-First Choice Tiles */}
+      {/* 3 Big Visual Voice-First Choice Tiles (shuffled every round) */}
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'stretch' }}>
-        {round.choices.map(function (ch) {
+        {choiceOrder.map(function (ch) {
+          let extra = {};
+          if (wrongIds.indexOf(ch.id) !== -1) extra = { opacity: 0.35 };
+          const cls = 'kids-choice-btn' + (hintId === ch.id ? ' cs-hint-choice' : '');
           return (
             <button
               key={ch.id}
               type="button"
               data-focusable="true"
-              className="kids-choice-btn"
+              className={cls}
+              style={extra}
               aria-label={ch.id}
               onClick={function () { handleChoiceClick(ch); }}
             >
@@ -303,12 +361,10 @@ export default function KidsGamePlayer({
                 <KidsIllustration kind={ch.svg} size={114} />
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                  {ch.svg ? (
+                  {ch.svg && (
                     <div style={{ marginBottom: 6 }}><KidsIllustration kind={ch.svg} size={64} /></div>
-                  ) : (
-                    ch.icon && <div style={{ fontSize: 54, marginBottom: 6 }}>{ch.icon}</div>
                   )}
-                  <div style={{ fontSize: (ch.icon || ch.svg) ? 34 : 68, fontWeight: 900, color: '#f5f7fa' }} dir="auto">
+                  <div style={{ fontSize: ch.svg ? 34 : 68, fontWeight: 900, color: '#f5f7fa' }} dir="auto">
                     {ch.label}
                   </div>
                   {ch.sub && (
