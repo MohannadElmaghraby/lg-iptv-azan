@@ -90,6 +90,8 @@ export default function App() {
 
   const [favorites, setFavorites] = useState(loadFavorites);
   const [watchProgress, setWatchProgress] = useState(loadWatchProgress);
+  const watchProgressRef = useRef(watchProgress);
+  watchProgressRef.current = watchProgress;
   const [watchHistory, setWatchHistory] = useState(loadWatchHistory);
 
   // Playback & Full-Page Details / Modals
@@ -104,6 +106,7 @@ export default function App() {
   const detailsPerson = topDetailsEntry ? topDetailsEntry.person : null;
   const [resumePromptEntry, setResumePromptEntry] = useState(null);
   const [seriesModalItem, setSeriesModalItem] = useState(null);
+  const [confirmRemoveContinue, setConfirmRemoveContinue] = useState(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [exitHintToast, setExitHintToast] = useState(false);
   const lastHomeBackAtRef = useRef(0);
@@ -500,15 +503,49 @@ export default function App() {
     });
   }, []);
 
+  const lastRemoveOpenerRef = useRef(null);
+
   const handleRemoveContinueItem = useCallback(function (id) {
-    setWatchProgress(function (prev) {
-      return removeWatchProgressById(prev, id);
-    });
+    if (!id) return;
+    const list = watchProgressRef.current || [];
+    const matched = list.find(function (w) { return w && w.id === id; });
+    const title = (matched && (matched.seriesTitle || matched.title)) || 'this item';
+    lastRemoveOpenerRef.current = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null;
+    setConfirmRemoveContinue({ kind: 'id', id, title });
   }, []);
 
   const handleRemoveContinueEntry = useCallback(function (entry) {
-    setWatchProgress(function (prev) {
-      return removeWatchProgressForEntry(prev, entry);
+    if (!entry) return;
+    const title = (entry.seriesTitle || entry.title) || 'this item';
+    lastRemoveOpenerRef.current = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null;
+    setConfirmRemoveContinue({ kind: 'entry', entry, title });
+  }, []);
+
+  const handleCancelRemoveContinue = useCallback(function () {
+    setConfirmRemoveContinue(null);
+  }, []);
+
+  const handleConfirmRemoveContinue = useCallback(function () {
+    setConfirmRemoveContinue(function (pending) {
+      if (!pending) return null;
+      if (pending.kind === 'id') {
+        setWatchProgress(function (prev) {
+          return removeWatchProgressById(prev, pending.id);
+        });
+      } else if (pending.kind === 'entry' && pending.entry) {
+        setWatchProgress(function (prev) {
+          return removeWatchProgressForEntry(prev, pending.entry);
+        });
+      }
+      const shortTitle = (pending.title || 'Item').slice(0, 38);
+      setFavToast('✓ Removed "' + shortTitle + '" from Continue Watching');
+      if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+      favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 2200);
+      return null;
     });
   }, []);
 
@@ -671,6 +708,7 @@ export default function App() {
         '[data-modal-scope="azan-overlay"]',
         '[data-modal-scope="kids-lock"]',
         '[data-modal-scope="exit-modal"]',
+        '[data-modal-scope="remove-continue-modal"]',
         '[data-modal-scope="resume-modal"]',
         '[data-modal-scope="player"]',
         '[data-modal-scope="live-fullscreen"]',
@@ -706,6 +744,11 @@ export default function App() {
         if (showExitConfirm) {
           e.preventDefault();
           setShowExitConfirm(false);
+          return;
+        }
+        if (confirmRemoveContinue) {
+          e.preventDefault();
+          setConfirmRemoveContinue(null);
           return;
         }
         if (resumePromptEntry) {
@@ -785,27 +828,44 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return function () { window.removeEventListener('keydown', onKeyDown); };
-  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan, handleBackDetails]);
+  }, [activeAzanPrayer, kidsLocked, showExitConfirm, confirmRemoveContinue, resumePromptEntry, seriesModalItem, detailsItem, playingItem, activeLesson, activeGame, activeTab, dismissAzan, handleBackDetails]);
 
   const prevDetailsItemRef = useRef(null);
   const prevDetailsPersonRef = useRef(null);
+  const prevConfirmRemoveRef = useRef(null);
 
   useEffect(function () {
     const justClosedDetails = Boolean(prevDetailsItemRef.current && !detailsItem);
     const justClosedPerson = Boolean(prevDetailsPersonRef.current && !detailsPerson && detailsItem);
+    const justClosedRemoveConfirm = Boolean(prevConfirmRemoveRef.current && !confirmRemoveContinue);
     prevDetailsItemRef.current = detailsItem;
     prevDetailsPersonRef.current = detailsPerson;
+    prevConfirmRemoveRef.current = confirmRemoveContinue;
 
     if (playingItem) return;
     const scope =
       document.querySelector('[data-modal-scope="azan-overlay"]') ||
       document.querySelector('[data-modal-scope="kids-lock"]') ||
       document.querySelector('[data-modal-scope="exit-modal"]') ||
+      document.querySelector('[data-modal-scope="remove-continue-modal"]') ||
       document.querySelector('[data-modal-scope="resume-modal"]') ||
       document.querySelector('[data-modal-scope="series-modal"]') ||
       document.querySelector('[data-modal-scope="cast-filmography"]') ||
       document.querySelector('[data-modal-scope="details-page"]');
     if (scope) {
+      if (scope.getAttribute('data-modal-scope') === 'remove-continue-modal') {
+        const keepBtn = scope.querySelector('.remove-confirm-keep');
+        if (keepBtn) {
+          focusElement(keepBtn);
+          return;
+        }
+      }
+      if (justClosedRemoveConfirm && lastRemoveOpenerRef.current && scope.contains(lastRemoveOpenerRef.current)) {
+        const opener = lastRemoveOpenerRef.current;
+        lastRemoveOpenerRef.current = null;
+        focusElement(opener);
+        return;
+      }
       if (scope.getAttribute('data-modal-scope') === 'cast-filmography') {
         const firstCard = scope.querySelector('.smarters-poster-card, .media-card');
         if (firstCard) {
@@ -830,6 +890,23 @@ export default function App() {
       const list = getFocusableElements(scope);
       if (list.length > 0) focusElement(list[0]);
       return;
+    }
+
+    // Returning from Remove from Continue Watching confirmation modal -> restore focus cleanly
+    if (justClosedRemoveConfirm) {
+      const opener = lastRemoveOpenerRef.current;
+      lastRemoveOpenerRef.current = null;
+      if (opener && document.contains(opener)) {
+        focusElement(opener);
+        return;
+      }
+      const fallback =
+        document.querySelector('.smarters-poster-card, .media-card') ||
+        document.querySelector('.smarters-cat-row.active');
+      if (fallback) {
+        focusElement(fallback);
+        return;
+      }
     }
 
     // Returning from Movie/Series Details -> restore exact focus to the card that opened it (preserving scroll position!)
@@ -870,7 +947,7 @@ export default function App() {
         }
       }
     }
-  }, [activeAzanPrayer, kidsLocked, showExitConfirm, resumePromptEntry, seriesModalItem, detailsItem, detailsPerson, playingItem, activeLesson, activeGame, activeTab]);
+  }, [activeAzanPrayer, kidsLocked, showExitConfirm, confirmRemoveContinue, resumePromptEntry, seriesModalItem, detailsItem, detailsPerson, playingItem, activeLesson, activeGame, activeTab]);
 
   const externalPauseReason = activeAzanPrayer
     ? 'azan'
@@ -879,7 +956,7 @@ export default function App() {
       : null;
 
   const activeNavObj = NAV_ITEMS.find(function (n) { return n.id === activeTab; });
-  const pageTitle = activeTab === 'home' ? 'Asyad TV v1.6.8' : (activeNavObj ? activeNavObj.label : 'Asyad TV');
+  const pageTitle = activeTab === 'home' ? 'Asyad TV v1.6.9' : (activeNavObj ? activeNavObj.label : 'Asyad TV');
 
   const sourceLabel = sourceConfig
     ? (sourceConfig.label || 'Playlist Active') + ' (' + catalog.items.length.toLocaleString() + ')'
@@ -1212,6 +1289,50 @@ export default function App() {
       {exitHintToast && !showExitConfirm && (
         <div className="exit-hint-toast" role="status" aria-live="polite">
           Press Back again to exit Asyad TV
+        </div>
+      )}
+
+      {/* Remove from Continue Watching Confirmation Modal */}
+      {confirmRemoveContinue && (
+        <div
+          className="modal-backdrop"
+          data-modal-scope="remove-continue-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remove-continue-title"
+          style={{ zIndex: 250 }}
+        >
+          <div className="exit-modal-card">
+            <h2 id="remove-continue-title" className="exit-modal-title">
+              Remove from Continue Watching?
+            </h2>
+            <p className="exit-modal-sub" dir="auto" style={{ marginBottom: 10, color: '#f8fafc', fontWeight: 700 }}>
+              &ldquo;{confirmRemoveContinue.title}&rdquo;
+            </p>
+            <p className="exit-modal-sub" style={{ marginBottom: 30 }}>
+              Remove this item from Continue Watching? • <span dir="rtl">هل تريد الإزالة من متابعة المشاهدة؟</span>
+            </p>
+            <div className="exit-modal-actions">
+              <button
+                type="button"
+                data-focusable="true"
+                className="exit-btn-cancel remove-confirm-keep"
+                style={{ marginRight: 20 }}
+                onClick={handleCancelRemoveContinue}
+              >
+                No, Keep
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                className="exit-btn-confirm remove-confirm-yes"
+                style={{ marginRight: 0 }}
+                onClick={handleConfirmRemoveContinue}
+              >
+                Yes, Remove
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
