@@ -984,12 +984,18 @@ select {
   margin-right: -24px;
 }
 
-.hub-tile {
+.hub-tile-col {
   width: calc(33.333% - 24px);
-  min-height: 332px;
   margin-right: 24px;
-  margin-bottom: 24px;
-  padding: 36px 34px;
+  margin-bottom: 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.hub-tile {
+  width: 100%;
+  min-height: 296px;
+  padding: 32px 32px;
   border-radius: 24px;
   border: 3px solid var(--border-subtle);
   background: linear-gradient(180deg, #111827 0%, #090d16 100%);
@@ -1001,6 +1007,17 @@ select {
   justify-content: center;
 }
 
+.hub-tile.hub-tile-media {
+  min-height: 266px;
+  padding: 28px 32px;
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+
+.hub-tile.hub-tile-utility {
+  min-height: 286px;
+}
+
 .hub-tile:focus,
 .hub-tile:hover {
   border-color: #22d3ee;
@@ -1010,28 +1027,81 @@ select {
 }
 
 .hub-tile-icon {
-  font-size: 60px;
-  margin-bottom: 20px;
+  font-size: 56px;
+  margin-bottom: 16px;
 }
 
 .hub-tile-title {
-  font-size: 34px;
+  font-size: 32px;
   font-weight: 900;
   color: var(--text-primary);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   letter-spacing: -0.01em;
 }
 
 .hub-tile-ar {
-  font-size: 25px;
+  font-size: 24px;
   font-weight: 800;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .hub-tile-meta {
   font-size: 18px;
   color: var(--text-secondary);
   font-weight: 700;
+}
+
+.hub-sync-panel {
+  margin-top: 8px;
+  padding: 10px 14px 12px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(15, 23, 42, 0.72);
+  display: flex;
+  flex-direction: column;
+}
+
+.hub-sync-status {
+  font-size: 15px;
+  font-weight: 600;
+  color: #94a3b8;
+  margin-bottom: 8px;
+  text-align: center;
+}
+
+.hub-sync-status strong {
+  color: #e2e8f0;
+  font-weight: 800;
+}
+
+.hub-sync-btn {
+  width: 100%;
+  height: 44px;
+  border-radius: 11px;
+  border: 2px solid rgba(56, 189, 248, 0.35);
+  background-color: rgba(14, 116, 144, 0.24);
+  color: #e0f2fe;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hub-sync-btn.syncing {
+  border-color: rgba(56, 189, 248, 0.65);
+  background-color: rgba(14, 116, 144, 0.42);
+  color: #ffffff;
+}
+
+.hub-sync-btn:hover,
+.hub-sync-btn:focus {
+  outline: none;
+  border-color: #22d3ee;
+  background-color: rgba(14, 165, 233, 0.85);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.35);
 }
 
 /* Exit App Confirmation Modal & Double-Back Toast */

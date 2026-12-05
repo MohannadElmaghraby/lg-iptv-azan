@@ -1,17 +1,40 @@
 import React, { useEffect, useRef } from 'react';
 import AppIcon from './AppIcon.jsx';
+import LoadingSpinner from './LoadingSpinner.jsx';
 import { formatCountdown } from '../utils/azan.js';
+
+export function formatLastSynced(timestampMs, nowMs) {
+  const ts = Number(timestampMs) || 0;
+  if (!ts) return 'Not synced yet';
+  const diffMs = Math.max(0, (nowMs || Date.now()) - ts);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return mins + 'm ago';
+  const hrs = Math.floor(mins / 60);
+  return hrs === 1 ? '1 hour ago' : hrs + ' hours ago';
+}
 
 export default function EntryHubView({
   catalog,
   favorites,
   nextPrayerInfo,
   kidsTimer,
+  now,
+  sourceConfig,
+  lastSynced,
+  syncingMap,
+  onSyncCategory,
   onNavigate,
 }) {
   const firstTileRef = useRef(null);
   const prayer = nextPrayerInfo && nextPrayerInfo.prayer;
   const countdown = nextPrayerInfo ? formatCountdown(nextPrayerInfo.remainingMs) : '--:--';
+  const nowMs = now ? now.getTime() : Date.now();
+  const hasRemoteSource = Boolean(
+    sourceConfig &&
+    ((sourceConfig.mode === 'xtream' && sourceConfig.xtream) ||
+      (sourceConfig.mode === 'm3u_url' && sourceConfig.m3uUrl))
+  );
 
   // Auto-highlight the first main content tile (Live TV) immediately when Home opens
   useEffect(function () {
@@ -29,7 +52,7 @@ export default function EntryHubView({
     return function () { clearTimeout(t); };
   }, []);
 
-  const mainCategories = [
+  const syncableCategories = [
     {
       id: 'live',
       title: 'Live TV',
@@ -54,6 +77,9 @@ export default function EntryHubView({
       accent: '#a78bfa',
       meta: catalog.series.length > 0 ? catalog.series.length.toLocaleString() + ' Series' : 'Browse Series',
     },
+  ];
+
+  const utilityCategories = [
     {
       id: 'kids',
       title: 'Kids & Timer',
@@ -117,31 +143,81 @@ export default function EntryHubView({
         </div>
       </div>
 
-      {/* Big 3-Column Category Grid (3 x 2) */}
-      <div className="hub-tiles-row" data-grid-nav="true">
-        {mainCategories.map(function (cat, idx) {
+      {/* Row 1: Big 3-Column Media Grid (Live TV | Movies | Series) with Per-Category Last Synced & Sync Now */}
+      <div className="hub-tiles-row">
+        {syncableCategories.map(function (cat, idx) {
+          const isSyncing = Boolean(syncingMap && syncingMap[cat.id]);
+          const syncedTs = lastSynced && lastSynced[cat.id];
+          const syncedLabel = formatLastSynced(syncedTs, nowMs);
           return (
-            <button
-              key={cat.id}
-              ref={idx === 0 ? firstTileRef : null}
-              type="button"
-              data-focusable="true"
-              data-grid-card="true"
-              data-home-default={idx === 0 ? 'true' : undefined}
-              data-nav-id={cat.id}
-              className="hub-tile"
-              style={{ borderTop: '5px solid ' + cat.accent }}
-              onClick={function () { onNavigate(cat.id); }}
-            >
-              <div className="hub-tile-icon">
-                <AppIcon name={cat.iconName} size={74} color={cat.accent} />
+            <div key={cat.id} className="hub-tile-col">
+              <button
+                ref={idx === 0 ? firstTileRef : null}
+                type="button"
+                data-focusable="true"
+                data-home-default={idx === 0 ? 'true' : undefined}
+                data-nav-id={cat.id}
+                className="hub-tile hub-tile-media"
+                style={{ borderTop: '5px solid ' + cat.accent }}
+                onClick={function () { onNavigate(cat.id); }}
+              >
+                <div className="hub-tile-icon">
+                  <AppIcon name={cat.iconName} size={68} color={cat.accent} />
+                </div>
+                <div className="hub-tile-title">{cat.title}</div>
+                <div className="hub-tile-ar" dir="rtl" style={{ color: cat.accent }}>
+                  {cat.ar}
+                </div>
+                <div className="hub-tile-meta">{cat.meta}</div>
+              </button>
+
+              <div className="hub-sync-panel">
+                <div className="hub-sync-status" data-sync-status={cat.id}>
+                  Last synced: <strong>{syncedLabel}</strong>
+                </div>
+                <button
+                  type="button"
+                  data-focusable="true"
+                  data-sync-btn={cat.id}
+                  className={'hub-sync-btn' + (isSyncing ? ' syncing' : '')}
+                  disabled={isSyncing}
+                  onClick={function () {
+                    if (onSyncCategory) onSyncCategory(cat.id);
+                  }}
+                >
+                  {isSyncing ? (
+                    <LoadingSpinner inline size={18} label={'Syncing ' + cat.title + '...'} />
+                  ) : (
+                    <span>↻ {hasRemoteSource ? ('Sync ' + cat.title + ' Now') : 'Connect Source to Sync'}</span>
+                  )}
+                </button>
               </div>
-              <div className="hub-tile-title">{cat.title}</div>
-              <div className="hub-tile-ar" dir="rtl" style={{ color: cat.accent }}>
-                {cat.ar}
-              </div>
-              <div className="hub-tile-meta">{cat.meta}</div>
-            </button>
+            </div>
+          );
+        })}
+
+        {/* Row 2: Kids & Timer | Prayer & Azan | Favorites */}
+        {utilityCategories.map(function (cat) {
+          return (
+            <div key={cat.id} className="hub-tile-col">
+              <button
+                type="button"
+                data-focusable="true"
+                data-nav-id={cat.id}
+                className="hub-tile hub-tile-utility"
+                style={{ borderTop: '5px solid ' + cat.accent }}
+                onClick={function () { onNavigate(cat.id); }}
+              >
+                <div className="hub-tile-icon">
+                  <AppIcon name={cat.iconName} size={68} color={cat.accent} />
+                </div>
+                <div className="hub-tile-title">{cat.title}</div>
+                <div className="hub-tile-ar" dir="rtl" style={{ color: cat.accent }}>
+                  {cat.ar}
+                </div>
+                <div className="hub-tile-meta">{cat.meta}</div>
+              </button>
+            </div>
           );
         })}
       </div>

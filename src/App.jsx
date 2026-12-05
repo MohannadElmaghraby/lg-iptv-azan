@@ -20,7 +20,7 @@ import LoadingSpinner from './components/LoadingSpinner.jsx';
 
 import { readStorage, writeStorage, removeStorage } from './utils/storage.js';
 import { parseM3U } from './utils/m3uParser.js';
-import { fetchXtreamCatalog } from './utils/xtreamClient.js';
+import { fetchXtreamCatalog, fetchXtreamCategory } from './utils/xtreamClient.js';
 import { loadCachedCatalog, saveCachedCatalog, clearCachedCatalog } from './utils/catalogCache.js';
 import { loadFavorites, toggleFavoriteItem } from './utils/favorites.js';
 import {
@@ -54,6 +54,7 @@ const SOURCE_CONFIG_KEY = 'source_config_v1';
 const CONVERT_TS_KEY = 'convert_ts_m3u8_v1';
 const PARENT_PIN_KEY = 'kids_parent_pin_v1';
 const LOCAL_M3U_CACHE_KEY = 'local_m3u_cache_v1';
+const LAST_SYNCED_KEY = 'last_synced_v1';
 
 const EMPTY_CATALOG = {
   items: [],
@@ -75,6 +76,11 @@ export default function App() {
   const [loadingSource, setLoadingSource] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('');
   const [sourceStatus, setSourceStatus] = useState(null);
+  const [lastSynced, setLastSynced] = useState(function () {
+    const raw = readStorage(LAST_SYNCED_KEY, null);
+    return raw && typeof raw === 'object' ? raw : { live: 0, movies: 0, series: 0 };
+  });
+  const [syncingMap, setSyncingMap] = useState({ live: false, movies: false, series: false });
 
   const [favorites, setFavorites] = useState(loadFavorites);
   const [watchProgress, setWatchProgress] = useState(loadWatchProgress);
@@ -116,10 +122,23 @@ export default function App() {
   const convertTsRef = useRef(convertTsToM3u8);
   convertTsRef.current = convertTsToM3u8;
 
+  const stampSyncedCategories = useCallback(function (categories, ts) {
+    const stamp = ts || Date.now();
+    setLastSynced(function (prev) {
+      const next = Object.assign({ live: 0, movies: 0, series: 0 }, prev || {});
+      for (let i = 0; i < categories.length; i += 1) {
+        next[categories[i]] = stamp;
+      }
+      writeStorage(LAST_SYNCED_KEY, next);
+      return next;
+    });
+  }, []);
+
   const applyM3uText = useCallback(function (text, label, persistConfig) {
     const parsed = parseM3U(text, { convertTs: convertTsRef.current });
     setCatalog(parsed);
     saveCachedCatalog(parsed);
+    stampSyncedCategories(['live', 'movies', 'series']);
     if (persistConfig) {
       writeStorage(SOURCE_CONFIG_KEY, persistConfig);
       setSourceConfig(persistConfig);
@@ -138,7 +157,7 @@ export default function App() {
         ' Series) from ' +
         label,
     });
-  }, []);
+  }, [stampSyncedCategories]);
 
   const handleLoadM3uUrl = useCallback(async function (url) {
     setLoadingSource(true);
@@ -185,6 +204,7 @@ export default function App() {
       };
       setCatalog(nextCat);
       saveCachedCatalog(nextCat);
+      stampSyncedCategories(['live', 'movies', 'series']);
       const cfg = {
         mode: 'xtream',
         xtream: creds,
@@ -212,7 +232,76 @@ export default function App() {
       setLoadingSource(false);
       setLoadingMessage('');
     }
-  }, []);
+  }, [stampSyncedCategories]);
+
+  // Per-category Sync Now (Live TV, Movies, or Series) from Home Screen
+  const handleSyncCategory = useCallback(async function (categoryType) {
+    if (!sourceConfig) {
+      setActiveTab('settings');
+      return;
+    }
+
+    if (sourceConfig.mode === 'xtream' && sourceConfig.xtream) {
+      setSyncingMap(function (prev) {
+        return Object.assign({}, prev, { [categoryType]: true });
+      });
+      try {
+        const fresh = await fetchXtreamCategory(sourceConfig.xtream, categoryType, {
+          convertTs: convertTsRef.current,
+        });
+        setCatalog(function (prev) {
+          const nextLive = categoryType === 'live' ? fresh.items : (prev.live || []);
+          const nextMovies = categoryType === 'movies' ? fresh.items : (prev.movies || []);
+          const nextSeries = categoryType === 'series' ? fresh.items : (prev.series || []);
+          const nextGroups = Object.assign({}, prev.groups || { live: [], movies: [], series: [] }, {
+            [categoryType]: fresh.groups || [],
+          });
+          const nextCat = {
+            items: nextLive.concat(nextMovies, nextSeries),
+            live: nextLive,
+            movies: nextMovies,
+            series: nextSeries,
+            groups: nextGroups,
+          };
+          saveCachedCatalog(nextCat);
+          return nextCat;
+        });
+        stampSyncedCategories([categoryType]);
+        const label = categoryType === 'live' ? 'Live TV' : categoryType === 'movies' ? 'Movies' : 'Series';
+        setFavToast('✓ Synced ' + fresh.items.length.toLocaleString() + ' ' + label);
+        if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+        favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 2400);
+      } catch (err) {
+        setFavToast('✕ Sync failed: ' + (err.message || 'Check server connection'));
+        if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+        favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 3000);
+      } finally {
+        setSyncingMap(function (prev) {
+          return Object.assign({}, prev, { [categoryType]: false });
+        });
+      }
+      return;
+    }
+
+    if (sourceConfig.mode === 'm3u_url' && sourceConfig.m3uUrl) {
+      setSyncingMap(function (prev) {
+        return Object.assign({}, prev, { [categoryType]: true });
+      });
+      try {
+        await handleLoadM3uUrl(sourceConfig.m3uUrl);
+        setFavToast('✓ Synced M3U playlist');
+        if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+        favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 2400);
+      } finally {
+        setSyncingMap(function (prev) {
+          return Object.assign({}, prev, { [categoryType]: false });
+        });
+      }
+      return;
+    }
+
+    setActiveTab('settings');
+  }, [sourceConfig, stampSyncedCategories, handleLoadM3uUrl]);
 
   // Instant startup: load IndexedDB cached catalog (<100ms); only re-fetch in background if cache is missing or > 12h old
   useEffect(function () {
@@ -225,6 +314,15 @@ export default function App() {
       const hasCachedItems = Boolean(cached && Array.isArray(cached.items) && cached.items.length > 0);
       if (hasCachedItems) {
         setCatalog(cached);
+        // Hydrate per-category timestamps from cachedAt if this device upgraded from an older version
+        if (cached.cachedAt) {
+          setLastSynced(function (prev) {
+            if (prev && (prev.live || prev.movies || prev.series)) return prev;
+            const seeded = { live: cached.cachedAt, movies: cached.cachedAt, series: cached.cachedAt };
+            writeStorage(LAST_SYNCED_KEY, seeded);
+            return seeded;
+          });
+        }
       }
 
       const isCacheFresh = Boolean(
@@ -267,9 +365,11 @@ export default function App() {
   const handleClearCatalog = function () {
     removeStorage(SOURCE_CONFIG_KEY);
     removeStorage(LOCAL_M3U_CACHE_KEY);
+    removeStorage(LAST_SYNCED_KEY);
     clearCachedCatalog();
     setSourceConfig(null);
     setCatalog(EMPTY_CATALOG);
+    setLastSynced({ live: 0, movies: 0, series: 0 });
     setSourceStatus({ error: false, message: 'Saved IPTV source cleared.' });
   };
 
@@ -825,6 +925,11 @@ export default function App() {
                 favorites={favorites}
                 nextPrayerInfo={nextPrayerInfo}
                 kidsTimer={kidsTimer}
+                now={now}
+                sourceConfig={sourceConfig}
+                lastSynced={lastSynced}
+                syncingMap={syncingMap}
+                onSyncCategory={handleSyncCategory}
                 onNavigate={setActiveTab}
                 onResumeItem={handleResumeCardSelect}
                 onRemoveContinueItem={handleRemoveContinueItem}

@@ -74,6 +74,116 @@ function buildCategoryMap(categories) {
   return map;
 }
 
+function mapXtreamLiveStreams(liveStreams, liveCatMap, serverUrl, username, password, convertTs) {
+  return Array.isArray(liveStreams)
+    ? liveStreams.map(function (s, idx) {
+        return {
+          id: 'xt_live_' + s.stream_id,
+          streamId: s.stream_id,
+          type: 'live',
+          title: s.name || 'Live Channel',
+          group: liveCatMap[String(s.category_id)] || 'Live TV',
+          logo: s.stream_icon || '',
+          epgChannelId: s.epg_channel_id || '',
+          addedAt: Number(s.added) || Number(s.stream_id) || 0,
+          orderIndex: idx,
+          url: buildXtreamStreamUrl(serverUrl, username, password, 'live', s.stream_id, 'ts', convertTs),
+          rawUrl: buildXtreamStreamUrl(serverUrl, username, password, 'live', s.stream_id, 'ts', false),
+          source: 'xtream',
+        };
+      })
+    : [];
+}
+
+function mapXtreamMovies(vodStreams, vodCatMap, serverUrl, username, password, convertTs) {
+  return Array.isArray(vodStreams)
+    ? vodStreams.map(function (m, idx) {
+        const ext = m.container_extension || 'mp4';
+        return {
+          id: 'xt_movie_' + m.stream_id,
+          streamId: m.stream_id,
+          type: 'movies',
+          title: m.name || 'Movie',
+          group: vodCatMap[String(m.category_id)] || 'Movies',
+          logo: m.stream_icon || '',
+          rating: m.rating || '',
+          cast: m.cast || m.actors || '',
+          director: m.director || '',
+          addedAt: Number(m.added) || Number(m.stream_id) || 0,
+          orderIndex: idx,
+          url: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, convertTs),
+          rawUrl: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, false),
+          source: 'xtream',
+        };
+      })
+    : [];
+}
+
+function mapXtreamSeries(seriesList, seriesCatMap) {
+  return Array.isArray(seriesList)
+    ? seriesList.map(function (sr, idx) {
+        return {
+          id: 'xt_series_' + sr.series_id,
+          seriesId: sr.series_id,
+          type: 'series',
+          title: sr.name || 'Series',
+          group: seriesCatMap[String(sr.category_id)] || 'Series',
+          logo: sr.cover || '',
+          backdrop: Array.isArray(sr.backdrop_path) ? (sr.backdrop_path[0] || '') : (sr.backdrop_path || ''),
+          plot: sr.plot || '',
+          cast: sr.cast || '',
+          director: sr.director || '',
+          genre: sr.genre || '',
+          releaseDate: sr.releaseDate || sr.release_date || '',
+          rating: sr.rating || '',
+          addedAt: Number(sr.last_modified) || Number(sr.series_id) || 0,
+          orderIndex: idx,
+          source: 'xtream',
+          isSeriesContainer: true,
+        };
+      })
+    : [];
+}
+
+export async function fetchXtreamCategory(creds, categoryType, options = {}) {
+  const { convertTs = true } = options;
+  const { serverUrl, username, password } = creds;
+
+  if (categoryType === 'live') {
+    const [cats, streams] = await Promise.all([
+      fetchJson(buildXtreamApiUrl(serverUrl, username, password, 'get_live_categories')).catch(() => []),
+      fetchJson(buildXtreamApiUrl(serverUrl, username, password, 'get_live_streams')),
+    ]);
+    const catMap = buildCategoryMap(cats);
+    return {
+      items: mapXtreamLiveStreams(streams, catMap, serverUrl, username, password, convertTs),
+      groups: Object.keys(catMap).map((k) => catMap[k]),
+    };
+  }
+
+  if (categoryType === 'movies') {
+    const [cats, streams] = await Promise.all([
+      fetchJson(buildXtreamApiUrl(serverUrl, username, password, 'get_vod_categories')).catch(() => []),
+      fetchJson(buildXtreamApiUrl(serverUrl, username, password, 'get_vod_streams')),
+    ]);
+    const catMap = buildCategoryMap(cats);
+    return {
+      items: mapXtreamMovies(streams, catMap, serverUrl, username, password, convertTs),
+      groups: Object.keys(catMap).map((k) => catMap[k]),
+    };
+  }
+
+  const [cats, list] = await Promise.all([
+    fetchJson(buildXtreamApiUrl(serverUrl, username, password, 'get_series_categories')).catch(() => []),
+    fetchJson(buildXtreamApiUrl(serverUrl, username, password, 'get_series')),
+  ]);
+  const catMap = buildCategoryMap(cats);
+  return {
+    items: mapXtreamSeries(list, catMap),
+    groups: Object.keys(catMap).map((k) => catMap[k]),
+  };
+}
+
 export async function fetchXtreamCatalog(creds, options = {}) {
   const { convertTs = true } = options;
   const { serverUrl, username, password } = creds;
@@ -100,70 +210,9 @@ export async function fetchXtreamCatalog(creds, options = {}) {
   const vodCatMap = buildCategoryMap(vodCats);
   const seriesCatMap = buildCategoryMap(seriesCats);
 
-  const live = Array.isArray(liveStreams)
-    ? liveStreams.map(function (s, idx) {
-        return {
-          id: 'xt_live_' + s.stream_id,
-          streamId: s.stream_id,
-          type: 'live',
-          title: s.name || 'Live Channel',
-          group: liveCatMap[String(s.category_id)] || 'Live TV',
-          logo: s.stream_icon || '',
-          epgChannelId: s.epg_channel_id || '',
-          addedAt: Number(s.added) || Number(s.stream_id) || 0,
-          orderIndex: idx,
-          url: buildXtreamStreamUrl(serverUrl, username, password, 'live', s.stream_id, 'ts', convertTs),
-          rawUrl: buildXtreamStreamUrl(serverUrl, username, password, 'live', s.stream_id, 'ts', false),
-          source: 'xtream',
-        };
-      })
-    : [];
-
-  const movies = Array.isArray(vodStreams)
-    ? vodStreams.map(function (m, idx) {
-        const ext = m.container_extension || 'mp4';
-        return {
-          id: 'xt_movie_' + m.stream_id,
-          streamId: m.stream_id,
-          type: 'movies',
-          title: m.name || 'Movie',
-          group: vodCatMap[String(m.category_id)] || 'Movies',
-          logo: m.stream_icon || '',
-          rating: m.rating || '',
-          cast: m.cast || m.actors || '',
-          director: m.director || '',
-          addedAt: Number(m.added) || Number(m.stream_id) || 0,
-          orderIndex: idx,
-          url: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, convertTs),
-          rawUrl: buildXtreamStreamUrl(serverUrl, username, password, 'movies', m.stream_id, ext, false),
-          source: 'xtream',
-        };
-      })
-    : [];
-
-  const series = Array.isArray(seriesList)
-    ? seriesList.map(function (sr, idx) {
-        return {
-          id: 'xt_series_' + sr.series_id,
-          seriesId: sr.series_id,
-          type: 'series',
-          title: sr.name || 'Series',
-          group: seriesCatMap[String(sr.category_id)] || 'Series',
-          logo: sr.cover || '',
-          backdrop: Array.isArray(sr.backdrop_path) ? (sr.backdrop_path[0] || '') : (sr.backdrop_path || ''),
-          plot: sr.plot || '',
-          cast: sr.cast || '',
-          director: sr.director || '',
-          genre: sr.genre || '',
-          releaseDate: sr.releaseDate || sr.release_date || '',
-          rating: sr.rating || '',
-          addedAt: Number(sr.last_modified) || Number(sr.series_id) || 0,
-          orderIndex: idx,
-          source: 'xtream',
-          isSeriesContainer: true,
-        };
-      })
-    : [];
+  const live = mapXtreamLiveStreams(liveStreams, liveCatMap, serverUrl, username, password, convertTs);
+  const movies = mapXtreamMovies(vodStreams, vodCatMap, serverUrl, username, password, convertTs);
+  const series = mapXtreamSeries(seriesList, seriesCatMap);
 
   return {
     authData,
