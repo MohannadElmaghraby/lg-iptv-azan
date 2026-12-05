@@ -152,12 +152,14 @@ export default function App() {
       writeStorage(SOURCE_CONFIG_KEY, persistConfig);
       setSourceConfig(persistConfig);
     }
-    setCatalog(parsed);
     const cacheRes = await saveCachedCatalog(parsed, { sourceConfig: effectiveConfig });
+    setCatalog(parsed);
     stampSyncedCategories(['live', 'movies', 'series']);
     const cacheNote = cacheRes && cacheRes.ok
-      ? ' • Saved offline (' + (cacheRes.bytes / 1048576).toFixed(1) + ' MB)'
-      : (cacheRes && cacheRes.reason ? ' • Cache warning: ' + cacheRes.reason : '');
+      ? ' • Cached offline'
+      : (cacheRes && cacheRes.partial
+        ? ' • Partially cached offline (' + (cacheRes.savedCategories || []).join(', ') + ')'
+        : (cacheRes && cacheRes.reason ? ' • Cache warning: ' + cacheRes.reason : ''));
     setSourceStatus({
       error: false,
       message:
@@ -225,12 +227,12 @@ export default function App() {
       };
       writeStorage(SOURCE_CONFIG_KEY, cfg);
       setSourceConfig(cfg);
-      setCatalog(nextCat);
-      setLoadingMessage('Saving catalog offline for instant startup...');
+      setLoadingMessage('Saving catalog offline...');
       const cacheRes = await saveCachedCatalog(nextCat, { sourceConfig: cfg });
+      setCatalog(nextCat);
       stampSyncedCategories(['live', 'movies', 'series']);
       const cacheNote = cacheRes && cacheRes.ok
-        ? ' • Cached offline (' + (cacheRes.bytes / 1048576).toFixed(1) + ' MB)'
+        ? ' • Cached offline'
         : (cacheRes && cacheRes.partial
           ? ' • Partially cached offline (' + (cacheRes.savedCategories || []).join(', ') + ')'
           : (cacheRes && cacheRes.reason ? ' • Offline cache skipped (' + cacheRes.reason + ')' : ''));
@@ -286,14 +288,10 @@ export default function App() {
           series: nextSeries,
           groups: nextGroups,
         };
-        setCatalog(nextCat);
-
-        const catSave = await saveCachedCategory(categoryType, fresh.items, fresh.groups || [], {
+        await saveCachedCategory(categoryType, fresh.items, fresh.groups || [], {
           sourceConfig,
         });
-        if (!catSave.ok && catSave.engine === 'none') {
-          await saveCachedCatalog(nextCat, { sourceConfig });
-        }
+        setCatalog(nextCat);
         stampSyncedCategories([categoryType]);
         const label = categoryType === 'live' ? 'Live TV' : categoryType === 'movies' ? 'Movies' : 'Series';
         setFavToast('✓ Synced ' + fresh.items.length.toLocaleString() + ' ' + label);
