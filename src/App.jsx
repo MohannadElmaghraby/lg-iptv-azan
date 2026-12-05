@@ -21,7 +21,13 @@ import LoadingSpinner from './components/LoadingSpinner.jsx';
 import { readStorage, writeStorage, removeStorage } from './utils/storage.js';
 import { parseM3U } from './utils/m3uParser.js';
 import { fetchXtreamCatalog, fetchXtreamCategory } from './utils/xtreamClient.js';
-import { loadCachedCatalog, saveCachedCatalog, clearCachedCatalog } from './utils/catalogCache.js';
+import {
+  loadCachedCatalog,
+  saveCachedCatalog,
+  saveCachedCategory,
+  clearCachedCatalog,
+  waitForPendingCacheWrites,
+} from './utils/catalogCache.js';
 import { loadFavorites, toggleFavoriteItem } from './utils/favorites.js';
 import {
   loadWatchProgress,
@@ -121,6 +127,8 @@ export default function App() {
 
   const convertTsRef = useRef(convertTsToM3u8);
   convertTsRef.current = convertTsToM3u8;
+  const sourceConfigRef = useRef(sourceConfig);
+  sourceConfigRef.current = sourceConfig;
 
   const stampSyncedCategories = useCallback(function (categories, ts) {
     const stamp = ts || Date.now();
@@ -134,15 +142,19 @@ export default function App() {
     });
   }, []);
 
-  const applyM3uText = useCallback(function (text, label, persistConfig) {
+  const applyM3uText = useCallback(async function (text, label, persistConfig) {
     const parsed = parseM3U(text, { convertTs: convertTsRef.current });
-    setCatalog(parsed);
-    saveCachedCatalog(parsed);
-    stampSyncedCategories(['live', 'movies', 'series']);
+    const effectiveConfig = persistConfig || sourceConfigRef.current || null;
     if (persistConfig) {
       writeStorage(SOURCE_CONFIG_KEY, persistConfig);
       setSourceConfig(persistConfig);
     }
+    setCatalog(parsed);
+    const cacheRes = await saveCachedCatalog(parsed, { sourceConfig: effectiveConfig });
+    stampSyncedCategories(['live', 'movies', 'series']);
+    const cacheNote = cacheRes && cacheRes.ok
+      ? ' • Saved offline (' + (cacheRes.bytes / 1048576).toFixed(1) + ' MB)'
+      : (cacheRes && cacheRes.reason ? ' • Cache warning: ' + cacheRes.reason : '');
     setSourceStatus({
       error: false,
       message:
@@ -155,7 +167,8 @@ export default function App() {
         ' Movies, ' +
         parsed.series.length.toLocaleString() +
         ' Series) from ' +
-        label,
+        label +
+        cacheNote,
     });
   }, [stampSyncedCategories]);
 
@@ -167,8 +180,8 @@ export default function App() {
       const res = await fetch(url);
       if (!res.ok) throw new Error('HTTP ' + res.status + ' fetching playlist');
       const text = await res.text();
-      setLoadingMessage('Organizing Live TV, Movies & Series...');
-      applyM3uText(text, url, { mode: 'm3u_url', m3uUrl: url, label: 'M3U URL' });
+      setLoadingMessage('Organizing & saving Live TV, Movies & Series...');
+      await applyM3uText(text, url, { mode: 'm3u_url', m3uUrl: url, label: 'M3U URL' });
     } catch (err) {
       setSourceStatus({
         error: true,
@@ -202,9 +215,6 @@ export default function App() {
         series: data.series,
         groups: data.groups,
       };
-      setCatalog(nextCat);
-      saveCachedCatalog(nextCat);
-      stampSyncedCategories(['live', 'movies', 'series']);
       const cfg = {
         mode: 'xtream',
         xtream: creds,
@@ -212,6 +222,15 @@ export default function App() {
       };
       writeStorage(SOURCE_CONFIG_KEY, cfg);
       setSourceConfig(cfg);
+      setCatalog(nextCat);
+      setLoadingMessage('Saving catalog offline for instant startup...');
+      const cacheRes = await saveCachedCatalog(nextCat, { sourceConfig: cfg });
+      stampSyncedCategories(['live', 'movies', 'series']);
+      const cacheNote = cacheRes && cacheRes.ok
+        ? ' • Cached offline (' + (cacheRes.bytes / 1048576).toFixed(1) + ' MB)'
+        : (cacheRes && cacheRes.partial
+          ? ' • Partially cached offline (' + (cacheRes.savedCategories || []).join(', ') + ')'
+          : (cacheRes && cacheRes.reason ? ' • Offline cache skipped (' + cacheRes.reason + ')' : ''));
       setSourceStatus({
         error: false,
         message:
@@ -221,7 +240,8 @@ export default function App() {
           data.movies.length.toLocaleString() +
           ' Movies, ' +
           data.series.length.toLocaleString() +
-          ' Series.',
+          ' Series.' +
+          cacheNote,
       });
     } catch (err) {
       setSourceStatus({
@@ -249,23 +269,28 @@ export default function App() {
         const fresh = await fetchXtreamCategory(sourceConfig.xtream, categoryType, {
           convertTs: convertTsRef.current,
         });
-        setCatalog(function (prev) {
-          const nextLive = categoryType === 'live' ? fresh.items : (prev.live || []);
-          const nextMovies = categoryType === 'movies' ? fresh.items : (prev.movies || []);
-          const nextSeries = categoryType === 'series' ? fresh.items : (prev.series || []);
-          const nextGroups = Object.assign({}, prev.groups || { live: [], movies: [], series: [] }, {
-            [categoryType]: fresh.groups || [],
-          });
-          const nextCat = {
-            items: nextLive.concat(nextMovies, nextSeries),
-            live: nextLive,
-            movies: nextMovies,
-            series: nextSeries,
-            groups: nextGroups,
-          };
-          saveCachedCatalog(nextCat);
-          return nextCat;
+        const prevCat = catalogRef.current || EMPTY_CATALOG;
+        const nextLive = categoryType === 'live' ? fresh.items : (prevCat.live || []);
+        const nextMovies = categoryType === 'movies' ? fresh.items : (prevCat.movies || []);
+        const nextSeries = categoryType === 'series' ? fresh.items : (prevCat.series || []);
+        const nextGroups = Object.assign({}, prevCat.groups || { live: [], movies: [], series: [] }, {
+          [categoryType]: fresh.groups || [],
         });
+        const nextCat = {
+          items: nextLive.concat(nextMovies, nextSeries),
+          live: nextLive,
+          movies: nextMovies,
+          series: nextSeries,
+          groups: nextGroups,
+        };
+        setCatalog(nextCat);
+
+        const catSave = await saveCachedCategory(categoryType, fresh.items, fresh.groups || [], {
+          sourceConfig,
+        });
+        if (!catSave.ok && catSave.engine === 'none') {
+          await saveCachedCatalog(nextCat, { sourceConfig });
+        }
         stampSyncedCategories([categoryType]);
         const label = categoryType === 'live' ? 'Live TV' : categoryType === 'movies' ? 'Movies' : 'Series';
         setFavToast('✓ Synced ' + fresh.items.length.toLocaleString() + ' ' + label);
@@ -303,15 +328,23 @@ export default function App() {
     setActiveTab('settings');
   }, [sourceConfig, stampSyncedCategories, handleLoadM3uUrl]);
 
-  // Instant startup: load IndexedDB cached catalog (<100ms); only re-fetch in background if cache is missing or > 12h old
+  // Instant startup: load compact cached catalog (<150ms) and never auto-reload over the network
+  // when cached content is already saved — users refresh on demand with Home Screen "Sync Now" buttons.
   useEffect(function () {
     let mounted = true;
-    const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
     const saved = readStorage(SOURCE_CONFIG_KEY, null);
 
-    loadCachedCatalog().then(function (cached) {
+    loadCachedCatalog({
+      sourceConfig: saved,
+      convertTs: convertTsRef.current,
+    }).then(function (cached) {
       if (!mounted) return;
-      const hasCachedItems = Boolean(cached && Array.isArray(cached.items) && cached.items.length > 0);
+      const hasCachedItems = Boolean(
+        cached &&
+        ((cached.live && cached.live.length > 0) ||
+          (cached.movies && cached.movies.length > 0) ||
+          (cached.series && cached.series.length > 0))
+      );
       if (hasCachedItems) {
         setCatalog(cached);
         // Hydrate per-category timestamps from cachedAt if this device upgraded from an older version
@@ -323,15 +356,10 @@ export default function App() {
             return seeded;
           });
         }
+        return;
       }
 
-      const isCacheFresh = Boolean(
-        hasCachedItems &&
-        cached.cachedAt &&
-        (Date.now() - cached.cachedAt) < CACHE_TTL_MS
-      );
-
-      if (isCacheFresh || !saved) return;
+      if (!saved) return;
 
       if (saved.mode === 'm3u_url' && saved.m3uUrl) {
         handleLoadM3uUrl(saved.m3uUrl);
@@ -614,8 +642,11 @@ export default function App() {
     triggerAzan(info && info.prayer);
   }, [azanSettings, triggerAzan]);
 
-  const handleConfirmExitApp = useCallback(function () {
+  const handleConfirmExitApp = useCallback(async function () {
     setShowExitConfirm(false);
+    try {
+      await waitForPendingCacheWrites(800);
+    } catch (e) { /* ignore */ }
     try {
       if (window.webOS && typeof window.webOS.platformBack === 'function') {
         window.webOS.platformBack();

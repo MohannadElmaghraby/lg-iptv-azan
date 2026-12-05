@@ -106,6 +106,7 @@ function mapXtreamMovies(vodStreams, vodCatMap, serverUrl, username, password, c
           title: m.name || 'Movie',
           group: vodCatMap[String(m.category_id)] || 'Movies',
           logo: m.stream_icon || '',
+          ext,
           rating: m.rating || '',
           cast: m.cast || m.actors || '',
           director: m.director || '',
