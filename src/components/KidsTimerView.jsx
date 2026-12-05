@@ -360,7 +360,7 @@ export default function KidsTimerView({
       <div className="panel">
         <h3 className="section-title" style={{ marginBottom: 8 }}>Free Public Kids &amp; Education Channels (iptv-org)</h3>
         <div className="section-subtitle" style={{ marginBottom: 16 }}>
-          One-click loader for open-access public IPTV streams — loads directly into your Live TV catalog.
+          Adds free public kids channels to Live TV as a "Kids" group — your IPTV provider, movies and series stay untouched.
         </div>
         <div className="btn-row">
           {KIDS_PLAYLIST_PRESETS.map(function (preset) {

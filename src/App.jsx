@@ -8,7 +8,7 @@ import SearchView from './components/SearchView.jsx';
 import FavoritesView from './components/FavoritesView.jsx';
 import KidsTimerView from './components/KidsTimerView.jsx';
 import PrayerAzanView from './components/PrayerAzanView.jsx';
-import SettingsView from './components/SettingsView.jsx';
+import SettingsView, { LAST_XTREAM_KEY } from './components/SettingsView.jsx';
 import VideoPlayer from './components/VideoPlayer.jsx';
 import KidsLearningPlayer from './components/KidsLearningPlayer.jsx';
 import KidsGamePlayer from './components/KidsGamePlayer.jsx';
@@ -227,6 +227,7 @@ export default function App() {
         label: 'Xtream Codes (' + creds.username + ')',
       };
       writeStorage(SOURCE_CONFIG_KEY, cfg);
+      writeStorage(LAST_XTREAM_KEY, creds);
       setSourceConfig(cfg);
       setLoadingMessage('Saving catalog offline...');
       const cacheRes = await saveCachedCatalog(nextCat, { sourceConfig: cfg });
@@ -259,6 +260,53 @@ export default function App() {
       setLoadingMessage('');
     }
   }, [stampSyncedCategories]);
+
+  // Free public kids playlists (iptv-org) are ADDED to Live TV as their own group.
+  // They must never replace the saved provider (Xtream credentials / M3U source) or its offline cache.
+  const handleAddKidsChannels = useCallback(async function (url, title) {
+    const groupName = 'Kids • ' + String(title || 'Public Channels').replace(/^iptv-org\s+/i, '');
+    setLoadingSource(true);
+    setLoadingMessage('Adding free kids channels to Live TV...');
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      const parsed = parseM3U(text, { convertTs: convertTsRef.current });
+      const added = parsed.items.map(function (it, idx) {
+        return Object.assign({}, it, {
+          id: 'kidspub_' + it.id,
+          type: 'live',
+          group: groupName,
+          orderIndex: idx,
+          source: 'kids_public',
+        });
+      });
+      setCatalog(function (prev) {
+        const base = prev || EMPTY_CATALOG;
+        const keptLive = (base.live || []).filter(function (it) { return it.group !== groupName; });
+        const nextLive = added.concat(keptLive);
+        const prevGroups = base.groups || { live: [], movies: [], series: [] };
+        const nextLiveGroups = [groupName].concat((prevGroups.live || []).filter(function (g) { return g !== groupName; }));
+        return Object.assign({}, base, {
+          items: nextLive.concat(base.movies || [], base.series || []),
+          live: nextLive,
+          groups: Object.assign({}, prevGroups, { live: nextLiveGroups }),
+        });
+      });
+      setFavToast('Added ' + added.length.toLocaleString() + ' channels to Live TV • ' + groupName);
+      if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+      favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 3000);
+      return true;
+    } catch (err) {
+      setFavToast('Could not load kids channels: ' + (err.message || 'Network error'));
+      if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+      favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 3200);
+      return false;
+    } finally {
+      setLoadingSource(false);
+      setLoadingMessage('');
+    }
+  }, []);
 
   // Per-category Sync Now (Live TV, Movies, or Series) from Home Screen
   const handleSyncCategory = useCallback(async function (categoryType) {
@@ -335,6 +383,9 @@ export default function App() {
   useEffect(function () {
     let mounted = true;
     const saved = readStorage(SOURCE_CONFIG_KEY, null);
+    if (saved && saved.mode === 'xtream' && saved.xtream) {
+      writeStorage(LAST_XTREAM_KEY, saved.xtream);
+    }
 
     loadCachedCatalog({
       sourceConfig: saved,
@@ -430,6 +481,7 @@ export default function App() {
 
   const handleClearCatalog = function () {
     removeStorage(SOURCE_CONFIG_KEY);
+    removeStorage(LAST_XTREAM_KEY);
     removeStorage(LOCAL_M3U_CACHE_KEY);
     removeStorage(LAST_SYNCED_KEY);
     clearCachedCatalog();
@@ -1123,9 +1175,9 @@ export default function App() {
                   setActiveGame(activity);
                 }}
                 refreshKey={activeLesson || activeGame ? 1 : 0}
-                onLoadKidsM3u={function (url) {
-                  handleLoadM3uUrl(url).then(function () {
-                    setActiveTab('live');
+                onLoadKidsM3u={function (url, title) {
+                  handleAddKidsChannels(url, title).then(function (ok) {
+                    if (ok) setActiveTab('live');
                   });
                 }}
                 loadingM3u={loadingSource}
@@ -1156,6 +1208,11 @@ export default function App() {
                 onLoadM3uFileText={handleLoadM3uFileText}
                 onLoadXtream={handleLoadXtream}
                 onClearCatalog={handleClearCatalog}
+                onAddKidsChannels={function (url, title) {
+                  handleAddKidsChannels(url, title).then(function (ok) {
+                    if (ok) setActiveTab('live');
+                  });
+                }}
               />
             )}
           </div>

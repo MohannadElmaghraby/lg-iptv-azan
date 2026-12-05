@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { KIDS_PLAYLIST_PRESETS } from '../data/kidsLessons.js';
 import AppIcon from './AppIcon.jsx';
+import { readStorage } from '../utils/storage.js';
+
+export const LAST_XTREAM_KEY = 'last_xtream_v1';
 
 export default function SettingsView({
   sourceConfig,
@@ -12,11 +15,13 @@ export default function SettingsView({
   onLoadM3uFileText,
   onLoadXtream,
   onClearCatalog,
+  onAddKidsChannels,
 }) {
+  const lastXtream = (sourceConfig && sourceConfig.xtream) || readStorage(LAST_XTREAM_KEY, null) || {};
   const [m3uUrl, setM3uUrl] = useState((sourceConfig && sourceConfig.m3uUrl) || '');
-  const [xtServer, setXtServer] = useState((sourceConfig && sourceConfig.xtream && sourceConfig.xtream.serverUrl) || '');
-  const [xtUser, setXtUser] = useState((sourceConfig && sourceConfig.xtream && sourceConfig.xtream.username) || '');
-  const [xtPass, setXtPass] = useState((sourceConfig && sourceConfig.xtream && sourceConfig.xtream.password) || '');
+  const [xtServer, setXtServer] = useState(lastXtream.serverUrl || '');
+  const [xtUser, setXtUser] = useState(lastXtream.username || '');
+  const [xtPass, setXtPass] = useState(lastXtream.password || '');
 
   const handleFileChange = function (e) {
     const file = e.target.files && e.target.files[0];
@@ -111,12 +116,11 @@ export default function SettingsView({
             className="tv-btn emerald"
             disabled={loadingSource}
             onClick={function () {
-              const url = KIDS_PLAYLIST_PRESETS[0].url;
-              setM3uUrl(url);
-              onLoadM3uUrl(url);
+              const preset = KIDS_PLAYLIST_PRESETS[0];
+              if (onAddKidsChannels) onAddKidsChannels(preset.url, preset.title);
             }}
           >
-            Load Free Public Kids M3U
+            Add Free Kids Channels to Live TV
           </button>
         </div>
       </div>
