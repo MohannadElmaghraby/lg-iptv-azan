@@ -12,6 +12,7 @@ import {
   findWatchProgressForItem,
   findWatchHistoryForItem,
   isResumableProgress,
+  isContinueWatchingEntry,
 } from '../utils/watchProgress.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
@@ -312,19 +313,22 @@ const DetailsView = React.memo(function DetailsView({
 
   const activeEpisodes = effectiveEpisodesBySeason[activeSeason] || [];
 
-  // Universal Resume detection (works whether opened from Continue Watching, Categories, Search, or Favorites!)
+  // Universal Resume / Continue Watching detection (works whether opened from Continue Watching, Categories, Search, or Favorites!)
   const savedProgress = useMemo(function () {
     if (!item || !Array.isArray(watchProgress)) return null;
-    const direct = findWatchProgressForItem(watchProgress, item);
-    if (direct && isResumableProgress(direct)) return direct;
+    const opts = isSeries ? { includeSeriesStatus: true } : undefined;
+    const direct = findWatchProgressForItem(watchProgress, item, opts);
+    if (direct && (isSeries ? isContinueWatchingEntry(direct) : isResumableProgress(direct))) {
+      return direct;
+    }
 
     if (isSeries) {
       let best = null;
       for (let s = 0; s < seasonKeys.length; s += 1) {
         const eps = effectiveEpisodesBySeason[seasonKeys[s]] || [];
         for (let e = 0; e < eps.length; e += 1) {
-          const found = findWatchProgressForItem(watchProgress, eps[e]);
-          if (found && isResumableProgress(found)) {
+          const found = findWatchProgressForItem(watchProgress, eps[e], { includeSeriesStatus: true });
+          if (found && isContinueWatchingEntry(found)) {
             if (!best || (found.updatedAt || 0) > (best.updatedAt || 0)) {
               best = found;
             }
@@ -594,9 +598,52 @@ const DetailsView = React.memo(function DetailsView({
     }
   }
 
+  const hasResumableSaved = Boolean(savedProgress && isResumableProgress(savedProgress));
+
+  // If the user finished the last episode previously, check whether a newer weekly episode is now available!
+  let nextAfterCompleted = null;
+  if (isSeries && savedProgress && savedProgress.isEpisodeComplete && allPlayableEpisodes.length > 0) {
+    let matchedIdx = -1;
+    for (let i = 0; i < allPlayableEpisodes.length; i += 1) {
+      const ep = allPlayableEpisodes[i];
+      if (
+        (ep.id && savedProgress.id && ep.id === savedProgress.id) ||
+        (ep.url && savedProgress.url && ep.url === savedProgress.url) ||
+        (ep.season && ep.episode && savedProgress.season && savedProgress.episode &&
+          Number(ep.season) === Number(savedProgress.season) &&
+          Number(ep.episode) === Number(savedProgress.episode))
+      ) {
+        matchedIdx = i;
+        break;
+      }
+    }
+    if (matchedIdx >= 0 && matchedIdx < allPlayableEpisodes.length - 1) {
+      nextAfterCompleted = allPlayableEpisodes[matchedIdx + 1];
+    }
+  }
+
   const handlePrimaryPlay = function () {
     const queue = isSeries ? allPlayableEpisodes : [];
-    if (savedProgress) {
+    if (nextAfterCompleted) {
+      pendingAutoPlayRef.current = false;
+      onPlayDirect(nextAfterCompleted, 0, queue);
+      return;
+    }
+    if (savedProgress && (savedProgress.isUpNext || savedProgress.isEpisodeComplete)) {
+      pendingAutoPlayRef.current = false;
+      onPlayDirect(
+        Object.assign({}, item, savedProgress, {
+          url: savedProgress.url || item.url,
+          logo: posterUrl || item.logo || savedProgress.logo,
+          currentTime: 0,
+          progressPercent: 0,
+        }),
+        0,
+        queue
+      );
+      return;
+    }
+    if (hasResumableSaved) {
       pendingAutoPlayRef.current = false;
       onPlayDirect(
         Object.assign({}, item, savedProgress, {
@@ -656,13 +703,23 @@ const DetailsView = React.memo(function DetailsView({
     }
   };
 
-  const primaryBtnLabel = savedProgress
-    ? (isSeries && savedProgress.season && savedProgress.episode
-        ? '▶ Resume S' + savedProgress.season + ' E' + savedProgress.episode + ' (' + formatPlaybackTime(savedProgress.currentTime) + ')'
-        : '▶ Resume (' + formatPlaybackTime(savedProgress.currentTime) + ')')
-    : (isSeries
-        ? (firstEpisode ? '▶ Play S' + firstEpisode.season + ' E' + firstEpisode.episode : '▶ Play Series')
-        : '▶ Watch Movie');
+  const primaryBtnLabel = nextAfterCompleted
+    ? '▶ Play Next: S' + nextAfterCompleted.season + ' E' + nextAfterCompleted.episode
+    : (savedProgress && savedProgress.isUpNext)
+      ? (savedProgress.season && savedProgress.episode
+          ? '▶ Play S' + savedProgress.season + ' E' + savedProgress.episode
+          : '▶ Play Next Episode')
+      : (savedProgress && savedProgress.isEpisodeComplete)
+        ? (savedProgress.season && savedProgress.episode
+            ? '▶ Replay S' + savedProgress.season + ' E' + savedProgress.episode
+            : '▶ Replay Episode')
+        : hasResumableSaved
+          ? (isSeries && savedProgress.season && savedProgress.episode
+              ? '▶ Resume S' + savedProgress.season + ' E' + savedProgress.episode + ' (' + formatPlaybackTime(savedProgress.currentTime) + ')'
+              : '▶ Resume (' + formatPlaybackTime(savedProgress.currentTime) + ')')
+          : (isSeries
+              ? (firstEpisode ? '▶ Play S' + firstEpisode.season + ' E' + firstEpisode.episode : '▶ Play Series')
+              : '▶ Watch Movie');
 
   const totalCastCount = directorNames.length + castNames.length;
   const movieHist = !isSeries ? findWatchHistoryForItem(watchHistory, item) : null;
@@ -816,7 +873,7 @@ const DetailsView = React.memo(function DetailsView({
                 {primaryBtnLabel}
               </button>
 
-              {savedProgress && (
+              {hasResumableSaved && (
                 <button
                   type="button"
                   data-focusable="true"

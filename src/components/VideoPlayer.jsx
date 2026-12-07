@@ -92,6 +92,8 @@ export default function VideoPlayer({
   const nextEpisode = currentEpIdx >= 0 && currentEpIdx < episodeQueue.length - 1
     ? episodeQueue[currentEpIdx + 1]
     : null;
+  const nextEpisodeRef = useRef(nextEpisode);
+  nextEpisodeRef.current = nextEpisode;
 
   const showHudToast = useCallback(function (text) {
     setHudToast(text);
@@ -399,11 +401,16 @@ export default function VideoPlayer({
     };
 
     let openedRecorded = false;
+    const isNearStreamEnd = function (actualCur, dur) {
+      return Boolean(dur >= 60 && (actualCur >= dur * 0.90 || (dur - actualCur) <= 45));
+    };
     const emitProgress = function (completedFlag) {
       if (!onSaveProgress || !item || item.type === 'live') return;
       const dur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
       const liveCur = video.currentTime || 0;
-      const cur = completedFlag && dur > 0 ? dur : (liveCur > 0 ? liveCur : lastKnownTime);
+      const actualCur = liveCur > 0 ? liveCur : lastKnownTime;
+      const trulyCompleted = Boolean(completedFlag && isNearStreamEnd(actualCur, dur));
+      const cur = trulyCompleted ? dur : actualCur;
       onSaveProgress({
         id: item.id,
         type: item.type,
@@ -413,7 +420,8 @@ export default function VideoPlayer({
         url: item.url,
         currentTime: cur,
         duration: dur,
-        completed: Boolean(completedFlag),
+        completed: trulyCompleted,
+        nextEpisode: nextEpisodeRef.current || null,
         seriesId: item.seriesId,
         seriesTitle: item.seriesTitle,
         season: item.season,
@@ -450,8 +458,20 @@ export default function VideoPlayer({
     };
     const onEnded = function () {
       setIsPlaying(false);
-      setEpisodeEnded(true);
-      emitProgress(true);
+      const dur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
+      const liveCur = video.currentTime || 0;
+      const actualCur = liveCur > 0 ? liveCur : lastKnownTime;
+      const nearEnd = dur > 0 && (actualCur >= dur * 0.90 || (dur - actualCur) <= 45);
+      if (nearEnd) {
+        setEpisodeEnded(true);
+        emitProgress(true);
+      } else {
+        // Stream cut out early (IPTV EOF/disconnect): save real timestamp, do NOT fake 100% completion
+        emitProgress(false);
+        if (actualCur >= 5) {
+          setErrorMsg('Stream disconnected at ' + formatPlaybackTime(actualCur) + '. Your progress was saved — press Back and Resume.');
+        }
+      }
     };
     const onError = function () {
       setIsBuffering(false);
@@ -486,6 +506,7 @@ export default function VideoPlayer({
           url: item.url,
           currentTime: finalCur,
           duration: finalDur,
+          nextEpisode: nextEpisodeRef.current || null,
           seriesId: item.seriesId,
           seriesTitle: item.seriesTitle,
           season: item.season,
@@ -530,6 +551,7 @@ export default function VideoPlayer({
           url: item.url,
           currentTime: video.currentTime,
           duration: isFinite(video.duration) ? video.duration : 0,
+          nextEpisode: nextEpisodeRef.current || null,
           seriesId: item.seriesId,
           seriesTitle: item.seriesTitle,
           season: item.season,

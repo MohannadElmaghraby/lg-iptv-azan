@@ -52,37 +52,47 @@ describe('Continue Watching Resume & Remove Logic', () => {
     expect(loadWatchProgress().length).toBe(1);
   });
 
-  it('removes item when >= 95% complete and supports individual remove & clearAll', () => {
+  it('removes finished movies (>= 95%, valid duration) and supports individual remove & clearAll', () => {
     let list = [];
     list = upsertWatchProgress(list, {
-      id: 'ep_1',
-      type: 'series',
-      title: 'Episode 1',
+      id: 'mv_1',
+      type: 'movies',
+      title: 'Movie 1',
       currentTime: 300,
-      duration: 1000,
+      duration: 5000,
     });
     list = upsertWatchProgress(list, {
-      id: 'ep_2',
-      type: 'series',
-      title: 'Episode 2',
+      id: 'mv_2',
+      type: 'movies',
+      title: 'Movie 2',
       currentTime: 450,
-      duration: 1000,
+      duration: 5000,
     });
     expect(list.length).toBe(2);
 
     // Individual remove
-    list = removeWatchProgressById(list, 'ep_1');
+    list = removeWatchProgressById(list, 'mv_1');
     expect(list.length).toBe(1);
-    expect(getWatchProgressById(list, 'ep_1')).toBeNull();
-    expect(getWatchProgressById(list, 'ep_2')).not.toBeNull();
+    expect(getWatchProgressById(list, 'mv_1')).toBeNull();
+    expect(getWatchProgressById(list, 'mv_2')).not.toBeNull();
 
-    // Mark >= 95% complete -> auto-removed
+    // Bogus short duration (< 60s) must NOT accidentally remove movie
     list = upsertWatchProgress(list, {
-      id: 'ep_2',
-      type: 'series',
-      title: 'Episode 2',
-      currentTime: 960,
-      duration: 1000,
+      id: 'mv_2',
+      type: 'movies',
+      title: 'Movie 2',
+      currentTime: 450,
+      duration: 15,
+    });
+    expect(list.length).toBe(1);
+
+    // Movie genuinely >= 95% complete with valid duration -> auto-removed
+    list = upsertWatchProgress(list, {
+      id: 'mv_2',
+      type: 'movies',
+      title: 'Movie 2',
+      currentTime: 4800,
+      duration: 5000,
     });
     expect(list.length).toBe(0);
 
@@ -98,6 +108,100 @@ describe('Continue Watching Resume & Remove Logic', () => {
     list = clearAllWatchProgress();
     expect(list.length).toBe(0);
     expect(loadWatchProgress().length).toBe(0);
+  });
+
+  it('never auto-removes a series when finishing an episode (supports ongoing weekly shows & Up Next)', () => {
+    let list = [];
+    // 1. Watching final available episode of an ongoing weekly show
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_12',
+      type: 'series',
+      seriesId: 777,
+      seriesTitle: 'Weekly Drama',
+      season: 1,
+      episode: 12,
+      title: 'Weekly Drama - S1E12',
+      currentTime: 1200,
+      duration: 2400,
+    });
+    expect(list.length).toBe(1);
+
+    // 2. Finish 100% of Episode 12 (no nextEpisode yet) -> MUST STAY in Continue Watching!
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_12',
+      type: 'series',
+      seriesId: 777,
+      seriesTitle: 'Weekly Drama',
+      season: 1,
+      episode: 12,
+      title: 'Weekly Drama - S1E12',
+      currentTime: 2400,
+      duration: 2400,
+      completed: true,
+    });
+    expect(list.length).toBe(1);
+    expect(list[0].id).toBe('xt_ep_12');
+    expect(list[0].isEpisodeComplete).toBe(true);
+    expect(list[0].progressPercent).toBe(100);
+    // Strict resumable check is false (so clicking ep 12 replays from 0:00, not from 2400s)
+    expect(isResumableProgress(list[0])).toBe(false);
+    // Series lookup with includeSeriesStatus finds it so DetailsView shows Remove Continue / Play Next
+    const seriesMatch = findWatchProgressForItem(
+      list,
+      { id: 'xt_series_777', type: 'series', title: 'Weekly Drama', seriesId: 777, isSeriesContainer: true },
+      { includeSeriesStatus: true }
+    );
+    expect(seriesMatch).not.toBeNull();
+    expect(seriesMatch.isEpisodeComplete).toBe(true);
+
+    // 3. Finishing an episode when nextEpisode IS available advances to Up Next
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_12',
+      type: 'series',
+      seriesId: 777,
+      seriesTitle: 'Weekly Drama',
+      season: 1,
+      episode: 12,
+      title: 'Weekly Drama - S1E12',
+      currentTime: 2350,
+      duration: 2400,
+      completed: true,
+      nextEpisode: {
+        id: 'xt_ep_13',
+        type: 'series',
+        seriesId: 777,
+        seriesTitle: 'Weekly Drama',
+        season: 1,
+        episode: 13,
+        title: 'Weekly Drama - S1E13',
+        url: 'http://example.com/s1e13.mp4',
+      },
+    });
+    expect(list.length).toBe(1);
+    expect(list[0].id).toBe('xt_ep_13');
+    expect(list[0].episode).toBe(13);
+    expect(list[0].isUpNext).toBe(true);
+    expect(list[0].currentTime).toBe(0);
+
+    // 4. Exiting S1E13 after 2s (<5s) preserves Up Next instead of dropping the show
+    list = upsertWatchProgress(list, {
+      id: 'xt_ep_13',
+      type: 'series',
+      seriesId: 777,
+      seriesTitle: 'Weekly Drama',
+      season: 1,
+      episode: 13,
+      title: 'Weekly Drama - S1E13',
+      currentTime: 2,
+      duration: 2400,
+    });
+    expect(list.length).toBe(1);
+    expect(list[0].id).toBe('xt_ep_13');
+    expect(list[0].isUpNext).toBe(true);
+
+    // 5. Manual remove still removes the completed/Up Next series cleanly
+    list = removeWatchProgressForEntry(list, list[0]);
+    expect(list.length).toBe(0);
   });
 
   it('finds saved progress for Xtream series containers, shifted M3U URLs, and titles from anywhere', () => {

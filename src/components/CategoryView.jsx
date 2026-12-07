@@ -361,7 +361,11 @@ const CategoryView = React.memo(function CategoryView({
       }
 
       const savedProg = !isContinue && !isLive
-        ? findWatchProgressForItem(continueWatching, item)
+        ? findWatchProgressForItem(
+            continueWatching,
+            item,
+            categoryType === 'series' ? { includeSeriesStatus: true } : undefined
+          )
         : null;
       const movieHist = !isContinue && categoryType === 'movies'
         ? findWatchHistoryForItem(watchHistory, item)
@@ -388,6 +392,11 @@ const CategoryView = React.memo(function CategoryView({
             currentTime: savedProg.currentTime,
             duration: savedProg.duration,
             progressPercent: savedProg.progressPercent,
+            season: savedProg.season,
+            episode: savedProg.episode,
+            isUpNext: Boolean(savedProg.isUpNext),
+            isEpisodeComplete: Boolean(savedProg.isEpisodeComplete),
+            isWatchedComplete: Boolean(savedProg.isWatchedComplete || savedProg.isEpisodeComplete),
           })
         : item;
       return {

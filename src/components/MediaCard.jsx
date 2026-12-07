@@ -98,7 +98,7 @@ const MediaCard = React.memo(function MediaCard({
     item.type === 'live' ? 'LIVE' : item.type === 'movies' ? 'MOVIE' : 'SERIES';
 
   const isWatchedComplete = Boolean(
-    showProgress && (item.isWatchedComplete || Number(item.progressPercent) >= 100)
+    showProgress && (item.isWatchedComplete || item.isEpisodeComplete || Number(item.progressPercent) >= 100)
   );
 
   const progressPct = !showProgress
@@ -182,9 +182,13 @@ const MediaCard = React.memo(function MediaCard({
             <div className="smarters-poster-title media-title" dir="auto">
               {item.title}
             </div>
-            {showProgress && isWatchedComplete ? (
+            {showProgress && item.isUpNext ? (
+              <div className="smarters-poster-sub">
+                ▶ Up Next{item.season && item.episode ? (' • S' + item.season + ' E' + item.episode) : ''}
+              </div>
+            ) : showProgress && isWatchedComplete ? (
               <div className="smarters-poster-sub watched">
-                ✓ Watched • 100%
+                ✓ Watched{item.type === 'series' && item.season && item.episode ? (' S' + item.season + ' E' + item.episode) : ' • 100%'}
               </div>
             ) : showProgress && item.currentTime > 0 ? (
               <div className="smarters-poster-sub">
