@@ -5,6 +5,16 @@ import { WEBOS_KEYS } from '../utils/spatialNav.js';
 import { fetchXtreamShortEpg } from '../utils/xtreamClient.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
+import {
+  MAX_AUTO_RETRIES,
+  RETRY_BACKOFF_MS,
+  MAX_BG_HLS_RECOVERIES,
+  buildResilientHlsConfig,
+  getBufferedAheadSeconds,
+  getBufferedEndPercent,
+  canSoftRecoverHlsInBackground,
+  createStallWatchdog,
+} from '../utils/streamResilience.js';
 
 const ASPECT_MODES = [
   { id: 'fit', label: 'Fit (Original)', style: { width: '100%', height: '100%', objectFit: 'contain' } },
@@ -13,9 +23,6 @@ const ASPECT_MODES = [
   { id: 'zoom', label: 'Zoom (Crop)', style: { width: '100%', height: '100%', objectFit: 'cover', transform: 'scale(1.18)' } },
   { id: 'cinema', label: 'Cinema 21:9', style: { width: '100%', height: '100%', objectFit: 'fill', transform: 'scaleY(0.74)' } },
 ];
-
-const MAX_AUTO_RETRIES = 4;
-const RETRY_BACKOFF_MS = [1200, 2200, 3500, 5000];
 
 export default function VideoPlayer({
   item,
@@ -50,6 +57,8 @@ export default function VideoPlayer({
   const errorRetryBtnRef = useRef(null);
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
+  const externalPauseReasonRef = useRef(externalPauseReason);
+  externalPauseReasonRef.current = externalPauseReason;
   const initialSeekDoneRef = useRef(false);
   const resumeTargetRef = useRef(0);
 
@@ -59,6 +68,7 @@ export default function VideoPlayer({
   const [episodeEnded, setEpisodeEnded] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [bufferedPct, setBufferedPct] = useState(0);
   const [aspectIdx, setAspectIdx] = useState(0);
   const [hudToast, setHudToast] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -321,7 +331,7 @@ export default function VideoPlayer({
     return function () { clearTimeout(t); };
   }, [errorMsg]);
 
-  // Fast HLS + Native Playback with automatic reconnect on transient IPTV stream errors
+  // Fast HLS + Native Playback with deep buffer, silent background HLS recovery & stall watchdog
   useEffect(function () {
     const video = videoRef.current;
     if (!video || !item || !item.url) return undefined;
@@ -329,11 +339,14 @@ export default function VideoPlayer({
     let cancelled = false;
     let retryCount = 0;
     let retryTimer = null;
+    let bgHlsTimer = null;
     let stableTimer = null;
-    let hlsNetworkRetried = false;
+    let exhausted = false;
+    let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
     let lastKnownTime = resumeTargetRef.current || 0;
     let lastKnownDur = 0;
+    let lastBufferedRounded = -1;
 
     setErrorMsg('');
     setRetryStatus('');
@@ -348,6 +361,7 @@ export default function VideoPlayer({
     setActiveCueText('');
     setCurrentTime(lastKnownTime);
     setDuration(0);
+    setBufferedPct(0);
     initialSeekDoneRef.current = false;
 
     const url = item.url;
@@ -358,6 +372,10 @@ export default function VideoPlayer({
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      if (bgHlsTimer) {
+        clearTimeout(bgHlsTimer);
+        bgHlsTimer = null;
+      }
       if (stableTimer) {
         clearTimeout(stableTimer);
         stableTimer = null;
@@ -365,9 +383,23 @@ export default function VideoPlayer({
     };
 
     const destroyHls = function () {
+      if (bgHlsTimer) {
+        clearTimeout(bgHlsTimer);
+        bgHlsTimer = null;
+      }
       if (hlsRef.current) {
         try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
         hlsRef.current = null;
+      }
+    };
+
+    const updateBufferedBar = function () {
+      const d = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
+      if (d <= 0) return;
+      const pct = Math.round(getBufferedEndPercent(video, d));
+      if (pct !== lastBufferedRounded) {
+        lastBufferedRounded = pct;
+        setBufferedPct(pct);
       }
     };
 
@@ -387,18 +419,9 @@ export default function VideoPlayer({
     const startHlsPlayback = function (targetUrl) {
       setUsingNativeFallback(false);
       destroyHls();
-      hlsNetworkRetried = false;
+      bgHlsRecoveries = 0;
       hlsMediaRetried = false;
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: item.type === 'live',
-        abrEwmaDefaultEstimate: 5000000,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
-        backBufferLength: 30,
-        fragLoadingTimeOut: 10000,
-        manifestLoadingTimeOut: 8000,
-      });
+      const hls = new Hls(buildResilientHlsConfig(item.type === 'live'));
       hlsRef.current = hls;
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
@@ -419,6 +442,13 @@ export default function VideoPlayer({
         video.play().catch(function () {});
       });
 
+      // Reset silent background recovery budget whenever fragments load cleanly again
+      hls.on(Hls.Events.FRAG_LOADED, function () {
+        if (cancelled) return;
+        bgHlsRecoveries = 0;
+        updateBufferedBar();
+      });
+
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, refreshTracks);
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, refreshTracks);
 
@@ -429,10 +459,28 @@ export default function VideoPlayer({
           hls.recoverMediaError();
           return;
         }
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetried) {
-          hlsNetworkRetried = true;
-          hls.startLoad();
-          return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          const ahead = getBufferedAheadSeconds(video);
+          // If buffered video is still playing ahead, silently reconnect in the background
+          // WITHOUT destroying hls or interrupting the picture!
+          if (canSoftRecoverHlsInBackground(ahead, bgHlsRecoveries, MAX_BG_HLS_RECOVERIES)) {
+            bgHlsRecoveries += 1;
+            const bgDelay = Math.min(3000, bgHlsRecoveries * 900);
+            if (bgHlsTimer) clearTimeout(bgHlsTimer);
+            bgHlsTimer = setTimeout(function () {
+              bgHlsTimer = null;
+              if (!cancelled && hlsRef.current === hls) {
+                try { hls.startLoad(); } catch (e) { /* ignore */ }
+              }
+            }, bgDelay);
+            return;
+          }
+          // Even with empty buffer, give hls.startLoad() one immediate shot before full teardown
+          if (bgHlsRecoveries === 0) {
+            bgHlsRecoveries += 1;
+            try { hls.startLoad(); } catch (e) { /* ignore */ }
+            return;
+          }
         }
         destroyHls();
         scheduleRetry('hls');
@@ -445,6 +493,7 @@ export default function VideoPlayer({
         resumeTargetRef.current = lastKnownTime;
       }
       initialSeekDoneRef.current = false;
+      watchdog.reset(false);
 
       if (!isLikelyMp4 && Hls.isSupported()) {
         // Alternate between HLS and native / rawUrl across retries for maximum IPTV compatibility
@@ -466,10 +515,13 @@ export default function VideoPlayer({
         stableTimer = null;
       }
       if (retryCount >= MAX_AUTO_RETRIES) {
+        exhausted = true;
         setIsBuffering(false);
         setRetryStatus('');
         if (reason === 'disconnect' && lastKnownTime >= 5) {
           setErrorMsg('Stream disconnected at ' + formatPlaybackTime(lastKnownTime) + ' after ' + MAX_AUTO_RETRIES + ' reconnect attempts. Your progress was saved.');
+        } else if (reason === 'stall' && lastKnownTime >= 5) {
+          setErrorMsg('Stream stalled at ' + formatPlaybackTime(lastKnownTime) + ' after ' + MAX_AUTO_RETRIES + ' reconnect attempts. Your progress was saved.');
         } else {
           setErrorMsg('Unable to play this stream after ' + MAX_AUTO_RETRIES + ' reconnect attempts. Check the stream or press Retry Now.');
         }
@@ -488,7 +540,26 @@ export default function VideoPlayer({
       }, delayMs);
     };
 
+    const watchdog = createStallWatchdog({
+      getVideo: function () { return video; },
+      isBlocked: function () {
+        return cancelled || exhausted || Boolean(retryTimer) || Boolean(bgHlsTimer) || Boolean(externalPauseReasonRef.current);
+      },
+      onStallDetected: function () {
+        if (cancelled) return;
+        // If HLS is active and stalled, try a non-destructive reload first if budget allows
+        if (hlsRef.current && bgHlsRecoveries < 2) {
+          bgHlsRecoveries += 1;
+          try { hlsRef.current.startLoad(); } catch (e) { /* ignore */ }
+          return;
+        }
+        destroyHls();
+        scheduleRetry('stall');
+      },
+    });
+
     launchStream(0);
+    watchdog.start();
 
     const onLoadedMeta = function () {
       const targetSec = resumeTargetRef.current || startSeconds || 0;
@@ -502,6 +573,7 @@ export default function VideoPlayer({
       const d = isFinite(video.duration) ? video.duration : 0;
       if (d > 0) lastKnownDur = d;
       setDuration(d);
+      updateBufferedBar();
       refreshTracks();
     };
 
@@ -515,6 +587,7 @@ export default function VideoPlayer({
       if (d > 0) lastKnownDur = d;
       setCurrentTime(cur);
       if (d > 0) setDuration(d);
+      updateBufferedBar();
     };
 
     let openedRecorded = false;
@@ -567,6 +640,7 @@ export default function VideoPlayer({
       setIsBuffering(false);
       setRetryStatus('');
       setErrorMsg('');
+      updateBufferedBar();
     };
     const onPlaying = function () {
       setIsBuffering(false);
@@ -574,15 +648,19 @@ export default function VideoPlayer({
       setErrorMsg('');
       setIsPlaying(true);
       setEpisodeEnded(false);
+      watchdog.markPlaying();
       if (!openedRecorded) {
         openedRecorded = true;
         emitProgress(false);
       }
-      // Once playback runs smoothly for 5s, reset retry counter so future hiccups get fresh retries
+      // Once playback runs smoothly for 5s, reset retry counters so future hiccups get fresh retries
       if (stableTimer) clearTimeout(stableTimer);
       stableTimer = setTimeout(function () {
         stableTimer = null;
-        if (!cancelled) retryCount = 0;
+        if (!cancelled) {
+          retryCount = 0;
+          bgHlsRecoveries = 0;
+        }
       }, 5000);
     };
     const onEnded = function () {
@@ -613,6 +691,7 @@ export default function VideoPlayer({
 
     video.addEventListener('loadedmetadata', onLoadedMeta);
     video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('progress', updateBufferedBar);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('waiting', onWaiting);
@@ -626,6 +705,7 @@ export default function VideoPlayer({
 
     return function () {
       cancelled = true;
+      watchdog.stop();
       clearRetryTimers();
       if (onSaveProgress && item.type !== 'live') {
         const finalDur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
@@ -649,6 +729,7 @@ export default function VideoPlayer({
       }
       video.removeEventListener('loadedmetadata', onLoadedMeta);
       video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('progress', updateBufferedBar);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('waiting', onWaiting);
@@ -1479,6 +1560,13 @@ export default function VideoPlayer({
                   onClick={handleSeekBarClick}
                   title="Left / Right: ±10s • Hold: Fast Seek • OK: Play/Pause"
                 >
+                  {bufferedPct > 0 && (
+                    <div
+                      className="smarters-seek-buffered"
+                      data-buffered-pct={bufferedPct}
+                      style={{ width: Math.max(progressPct, bufferedPct) + '%' }}
+                    />
+                  )}
                   <div className="smarters-seek-fill" style={{ width: progressPct + '%' }}>
                     <div className="smarters-seek-thumb" />
                   </div>

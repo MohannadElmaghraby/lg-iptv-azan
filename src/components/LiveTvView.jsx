@@ -12,6 +12,15 @@ import { formatPlaybackTime } from '../utils/watchProgress.js';
 import { formatCountdown, getNextPrayerInfo } from '../utils/azan.js';
 import { fetchXtreamShortEpg } from '../utils/xtreamClient.js';
 import { WEBOS_KEYS, focusElement } from '../utils/spatialNav.js';
+import {
+  MAX_AUTO_RETRIES,
+  RETRY_BACKOFF_MS,
+  MAX_BG_HLS_RECOVERIES,
+  buildResilientHlsConfig,
+  getBufferedAheadSeconds,
+  canSoftRecoverHlsInBackground,
+  createStallWatchdog,
+} from '../utils/streamResilience.js';
 
 const INITIAL_GROUPS = 30;
 const GROUPS_BATCH = 25;
@@ -260,6 +269,8 @@ const LiveTvView = React.memo(function LiveTvView({
   const chBufferTimerRef = useRef(null);
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
+  const externalPauseReasonRef = useRef(externalPauseReason);
+  externalPauseReasonRef.current = externalPauseReason;
 
   // Measure the exact screen rect of the preview slot so the document.body video portal aligns pixel-perfectly
   const measurePreviewSlot = useCallback(function () {
@@ -540,7 +551,7 @@ const LiveTvView = React.memo(function LiveTvView({
     return function () { active = false; };
   }, [activeChannel, xtreamCreds]);
 
-  // Fast HLS + Native Live Stream Playback with automatic reconnect inside the persistent Preview / Full Screen <video>
+  // Fast HLS + Native Live Stream Playback with deep buffer, silent background HLS recovery & stall watchdog
   useEffect(function () {
     const video = videoRef.current;
     if (!video || !activeChannel || !activeChannel.url) {
@@ -550,13 +561,13 @@ const LiveTvView = React.memo(function LiveTvView({
       return undefined;
     }
 
-    const MAX_LIVE_RETRIES = 4;
-    const LIVE_BACKOFF_MS = [1200, 2200, 3500, 5000];
     let cancelled = false;
     let retryCount = 0;
     let retryTimer = null;
+    let bgHlsTimer = null;
     let stableTimer = null;
-    let hlsNetworkRetried = false;
+    let exhausted = false;
+    let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
 
     setStreamError('');
@@ -576,6 +587,10 @@ const LiveTvView = React.memo(function LiveTvView({
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      if (bgHlsTimer) {
+        clearTimeout(bgHlsTimer);
+        bgHlsTimer = null;
+      }
       if (stableTimer) {
         clearTimeout(stableTimer);
         stableTimer = null;
@@ -583,6 +598,10 @@ const LiveTvView = React.memo(function LiveTvView({
     };
 
     const destroyHls = function () {
+      if (bgHlsTimer) {
+        clearTimeout(bgHlsTimer);
+        bgHlsTimer = null;
+      }
       if (hlsRef.current) {
         try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
         hlsRef.current = null;
@@ -623,18 +642,9 @@ const LiveTvView = React.memo(function LiveTvView({
     const startHls = function (targetUrl) {
       setUsingNativeFallback(false);
       destroyHls();
-      hlsNetworkRetried = false;
+      bgHlsRecoveries = 0;
       hlsMediaRetried = false;
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        abrEwmaDefaultEstimate: 5000000,
-        maxBufferLength: 24,
-        maxMaxBufferLength: 48,
-        backBufferLength: 20,
-        fragLoadingTimeOut: 10000,
-        manifestLoadingTimeOut: 8000,
-      });
+      const hls = new Hls(buildResilientHlsConfig(true));
       hlsRef.current = hls;
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
@@ -652,6 +662,10 @@ const LiveTvView = React.memo(function LiveTvView({
         video.play().catch(function () {});
       });
 
+      hls.on(Hls.Events.FRAG_LOADED, function () {
+        if (!cancelled) bgHlsRecoveries = 0;
+      });
+
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, refreshTracks);
 
       hls.on(Hls.Events.ERROR, function (_ev, data) {
@@ -661,10 +675,25 @@ const LiveTvView = React.memo(function LiveTvView({
           hls.recoverMediaError();
           return;
         }
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetried) {
-          hlsNetworkRetried = true;
-          hls.startLoad();
-          return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          const ahead = getBufferedAheadSeconds(video);
+          if (canSoftRecoverHlsInBackground(ahead, bgHlsRecoveries, MAX_BG_HLS_RECOVERIES)) {
+            bgHlsRecoveries += 1;
+            const bgDelay = Math.min(3000, bgHlsRecoveries * 900);
+            if (bgHlsTimer) clearTimeout(bgHlsTimer);
+            bgHlsTimer = setTimeout(function () {
+              bgHlsTimer = null;
+              if (!cancelled && hlsRef.current === hls) {
+                try { hls.startLoad(); } catch (e) { /* ignore */ }
+              }
+            }, bgDelay);
+            return;
+          }
+          if (bgHlsRecoveries === 0) {
+            bgHlsRecoveries += 1;
+            try { hls.startLoad(); } catch (e) { /* ignore */ }
+            return;
+          }
         }
         destroyHls();
         scheduleRetry();
@@ -673,6 +702,7 @@ const LiveTvView = React.memo(function LiveTvView({
 
     const launchStream = function (attemptNum) {
       if (cancelled) return;
+      watchdog.reset(false);
       if (!isLikelyMp4 && Hls.isSupported()) {
         if (attemptNum > 0 && attemptNum % 2 === 1) {
           startNative((activeChannel.rawUrl && activeChannel.rawUrl !== url) ? activeChannel.rawUrl : url);
@@ -691,18 +721,19 @@ const LiveTvView = React.memo(function LiveTvView({
         clearTimeout(stableTimer);
         stableTimer = null;
       }
-      if (retryCount >= MAX_LIVE_RETRIES) {
+      if (retryCount >= MAX_AUTO_RETRIES) {
+        exhausted = true;
         setIsBuffering(false);
         setRetryStatus('');
-        setStreamError('Unable to play this channel after ' + MAX_LIVE_RETRIES + ' reconnect attempts.');
+        setStreamError('Unable to play this channel after ' + MAX_AUTO_RETRIES + ' reconnect attempts.');
         return;
       }
       retryCount += 1;
       const attempt = retryCount;
-      const delayMs = LIVE_BACKOFF_MS[Math.min(attempt - 1, LIVE_BACKOFF_MS.length - 1)];
+      const delayMs = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
       setStreamError('');
       setIsBuffering(true);
-      setRetryStatus('Reconnecting (Attempt ' + attempt + ' of ' + MAX_LIVE_RETRIES + ')...');
+      setRetryStatus('Reconnecting (Attempt ' + attempt + ' of ' + MAX_AUTO_RETRIES + ')...');
       retryTimer = setTimeout(function () {
         retryTimer = null;
         if (cancelled) return;
@@ -710,7 +741,25 @@ const LiveTvView = React.memo(function LiveTvView({
       }, delayMs);
     };
 
+    const watchdog = createStallWatchdog({
+      getVideo: function () { return video; },
+      isBlocked: function () {
+        return cancelled || exhausted || Boolean(retryTimer) || Boolean(bgHlsTimer) || Boolean(externalPauseReasonRef.current);
+      },
+      onStallDetected: function () {
+        if (cancelled) return;
+        if (hlsRef.current && bgHlsRecoveries < 2) {
+          bgHlsRecoveries += 1;
+          try { hlsRef.current.startLoad(); } catch (e) { /* ignore */ }
+          return;
+        }
+        destroyHls();
+        scheduleRetry();
+      },
+    });
+
     launchStream(0);
+    watchdog.start();
 
     const onWaiting = function () { setIsBuffering(true); };
     const onCanPlay = function () {
@@ -722,10 +771,14 @@ const LiveTvView = React.memo(function LiveTvView({
       setIsBuffering(false);
       setRetryStatus('');
       setStreamError('');
+      watchdog.markPlaying();
       if (stableTimer) clearTimeout(stableTimer);
       stableTimer = setTimeout(function () {
         stableTimer = null;
-        if (!cancelled) retryCount = 0;
+        if (!cancelled) {
+          retryCount = 0;
+          bgHlsRecoveries = 0;
+        }
       }, 5000);
     };
     const onEnded = function () {
@@ -746,6 +799,7 @@ const LiveTvView = React.memo(function LiveTvView({
 
     return function () {
       cancelled = true;
+      watchdog.stop();
       clearRetryTimers();
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('canplay', onCanPlay);
