@@ -227,6 +227,8 @@ const LiveTvView = React.memo(function LiveTvView({
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [streamError, setStreamError] = useState('');
+  const [retryStatus, setRetryStatus] = useState('');
+  const [manualRetryCount, setManualRetryCount] = useState(0);
   const [usingNativeFallback, setUsingNativeFallback] = useState(false);
   const [aspectIdx, setAspectIdx] = useState(0);
   const [qualities, setQualities] = useState([]);
@@ -538,16 +540,27 @@ const LiveTvView = React.memo(function LiveTvView({
     return function () { active = false; };
   }, [activeChannel, xtreamCreds]);
 
-  // Fast HLS + Native Live Stream Playback inside the persistent Preview / Full Screen <video>
+  // Fast HLS + Native Live Stream Playback with automatic reconnect inside the persistent Preview / Full Screen <video>
   useEffect(function () {
     const video = videoRef.current;
     if (!video || !activeChannel || !activeChannel.url) {
       setIsBuffering(false);
       setStreamError('');
+      setRetryStatus('');
       return undefined;
     }
 
+    const MAX_LIVE_RETRIES = 4;
+    const LIVE_BACKOFF_MS = [1200, 2200, 3500, 5000];
+    let cancelled = false;
+    let retryCount = 0;
+    let retryTimer = null;
+    let stableTimer = null;
+    let hlsNetworkRetried = false;
+    let hlsMediaRetried = false;
+
     setStreamError('');
+    setRetryStatus('');
     setUsingNativeFallback(false);
     setIsBuffering(true);
     setQualities([]);
@@ -557,6 +570,24 @@ const LiveTvView = React.memo(function LiveTvView({
 
     const url = activeChannel.url;
     const isLikelyMp4 = /\.(mp4|mkv|webm|mov|m4v)(\?.*)?$/i.test(url);
+
+    const clearRetryTimers = function () {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (stableTimer) {
+        clearTimeout(stableTimer);
+        stableTimer = null;
+      }
+    };
+
+    const destroyHls = function () {
+      if (hlsRef.current) {
+        try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
+        hlsRef.current = null;
+      }
+    };
 
     const refreshTracks = function () {
       const hls = hlsRef.current;
@@ -578,16 +609,22 @@ const LiveTvView = React.memo(function LiveTvView({
 
     const startNative = function (fallbackUrl) {
       setUsingNativeFallback(true);
-      if (hlsRef.current) {
-        try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
-        hlsRef.current = null;
-      }
+      destroyHls();
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch (e) { /* ignore */ }
       video.src = fallbackUrl || url;
       video.load();
       video.play().catch(function () {});
     };
 
-    if (!isLikelyMp4 && Hls.isSupported()) {
+    const startHls = function (targetUrl) {
+      setUsingNativeFallback(false);
+      destroyHls();
+      hlsNetworkRetried = false;
+      hlsMediaRetried = false;
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
@@ -599,10 +636,11 @@ const LiveTvView = React.memo(function LiveTvView({
         manifestLoadingTimeOut: 8000,
       });
       hlsRef.current = hls;
-      hls.loadSource(url);
+      hls.loadSource(targetUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, function (_ev, data) {
+        if (cancelled) return;
         if (data && Array.isArray(data.levels)) {
           setQualities(
             data.levels.map(function (lvl, idx) {
@@ -617,53 +655,109 @@ const LiveTvView = React.memo(function LiveTvView({
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, refreshTracks);
 
       hls.on(Hls.Events.ERROR, function (_ev, data) {
-        if (data && data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && activeChannel.rawUrl && activeChannel.rawUrl !== url) {
-            hls.destroy();
-            hlsRef.current = null;
-            startNative(activeChannel.rawUrl);
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
-          } else {
-            hls.destroy();
-            hlsRef.current = null;
-            startNative(url);
-          }
+        if (cancelled || !data || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaRetried) {
+          hlsMediaRetried = true;
+          hls.recoverMediaError();
+          return;
         }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetried) {
+          hlsNetworkRetried = true;
+          hls.startLoad();
+          return;
+        }
+        destroyHls();
+        scheduleRetry();
       });
-    } else {
-      startNative(url);
-    }
+    };
+
+    const launchStream = function (attemptNum) {
+      if (cancelled) return;
+      if (!isLikelyMp4 && Hls.isSupported()) {
+        if (attemptNum > 0 && attemptNum % 2 === 1) {
+          startNative((activeChannel.rawUrl && activeChannel.rawUrl !== url) ? activeChannel.rawUrl : url);
+        } else {
+          startHls(url);
+        }
+      } else {
+        const nextUrl = (attemptNum % 2 === 1 && activeChannel.rawUrl && activeChannel.rawUrl !== url) ? activeChannel.rawUrl : url;
+        startNative(nextUrl);
+      }
+    };
+
+    const scheduleRetry = function () {
+      if (cancelled || retryTimer) return;
+      if (stableTimer) {
+        clearTimeout(stableTimer);
+        stableTimer = null;
+      }
+      if (retryCount >= MAX_LIVE_RETRIES) {
+        setIsBuffering(false);
+        setRetryStatus('');
+        setStreamError('Unable to play this channel after ' + MAX_LIVE_RETRIES + ' reconnect attempts.');
+        return;
+      }
+      retryCount += 1;
+      const attempt = retryCount;
+      const delayMs = LIVE_BACKOFF_MS[Math.min(attempt - 1, LIVE_BACKOFF_MS.length - 1)];
+      setStreamError('');
+      setIsBuffering(true);
+      setRetryStatus('Reconnecting (Attempt ' + attempt + ' of ' + MAX_LIVE_RETRIES + ')...');
+      retryTimer = setTimeout(function () {
+        retryTimer = null;
+        if (cancelled) return;
+        launchStream(attempt);
+      }, delayMs);
+    };
+
+    launchStream(0);
 
     const onWaiting = function () { setIsBuffering(true); };
-    const onCanPlay = function () { setIsBuffering(false); };
-    const onPlaying = function () { setIsBuffering(false); };
-    const onError = function () {
+    const onCanPlay = function () {
       setIsBuffering(false);
+      setRetryStatus('');
+      setStreamError('');
+    };
+    const onPlaying = function () {
+      setIsBuffering(false);
+      setRetryStatus('');
+      setStreamError('');
+      if (stableTimer) clearTimeout(stableTimer);
+      stableTimer = setTimeout(function () {
+        stableTimer = null;
+        if (!cancelled) retryCount = 0;
+      }, 5000);
+    };
+    const onEnded = function () {
+      if (!cancelled) scheduleRetry();
+    };
+    const onError = function () {
+      if (cancelled) return;
       if (!hlsRef.current) {
-        setStreamError('Unable to play this channel right now.');
+        scheduleRetry();
       }
     };
 
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('playing', onPlaying);
+    video.addEventListener('ended', onEnded);
     video.addEventListener('error', onError);
 
     return function () {
+      cancelled = true;
+      clearRetryTimers();
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('ended', onEnded);
       video.removeEventListener('error', onError);
-      if (hlsRef.current) {
-        try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
-        hlsRef.current = null;
-      }
+      destroyHls();
       video.pause();
       video.removeAttribute('src');
       video.load();
     };
-  }, [activeChannel]);
+  }, [activeChannel, manualRetryCount]);
 
   // Auto-pause & auto-resume for Azan and Kids Lock
   useEffect(function () {
@@ -1257,13 +1351,13 @@ const LiveTvView = React.memo(function LiveTvView({
                 playsInline
               />
 
-              {/* Buffering Spinner inside Preview or Full Screen */}
+              {/* Buffering / Reconnecting Spinner inside Preview or Full Screen */}
               {isBuffering && !streamError && (
                 <div className="smarters-player-buffering">
                   <LoadingSpinner
                     size={isFullScreen ? 60 : 48}
-                    label="Connecting Live Stream..."
-                    sublabel={activeChannel.title}
+                    label={retryStatus ? 'Reconnecting...' : 'Connecting Live Stream...'}
+                    sublabel={retryStatus || activeChannel.title}
                   />
                 </div>
               )}
@@ -1273,7 +1367,7 @@ const LiveTvView = React.memo(function LiveTvView({
                 <div
                   style={{
                     position: 'absolute',
-                    top: '36%',
+                    top: '34%',
                     left: '12%',
                     right: '12%',
                     padding: 20,
@@ -1283,8 +1377,21 @@ const LiveTvView = React.memo(function LiveTvView({
                     textAlign: 'center',
                     zIndex: 25,
                   }}
+                  onClick={function (e) { e.stopPropagation(); }}
                 >
-                  <div style={{ fontSize: 19, fontWeight: 700, color: '#fca5a5' }}>{streamError}</div>
+                  <div style={{ fontSize: 19, fontWeight: 700, color: '#fca5a5', marginBottom: 14 }}>{streamError}</div>
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    className="tv-btn primary small"
+                    style={{ marginRight: 0, marginBottom: 0 }}
+                    onClick={function () {
+                      setStreamError('');
+                      setManualRetryCount(function (c) { return c + 1; });
+                    }}
+                  >
+                    ↻ Retry Channel
+                  </button>
                 </div>
               )}
 

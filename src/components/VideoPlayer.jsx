@@ -14,6 +14,9 @@ const ASPECT_MODES = [
   { id: 'cinema', label: 'Cinema 21:9', style: { width: '100%', height: '100%', objectFit: 'fill', transform: 'scaleY(0.74)' } },
 ];
 
+const MAX_AUTO_RETRIES = 4;
+const RETRY_BACKOFF_MS = [1200, 2200, 3500, 5000];
+
 export default function VideoPlayer({
   item,
   startSeconds,
@@ -44,9 +47,11 @@ export default function VideoPlayer({
   const playPauseBtnRef = useRef(null);
   const seekBarRef = useRef(null);
   const nextEpBannerBtnRef = useRef(null);
+  const errorRetryBtnRef = useRef(null);
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
   const initialSeekDoneRef = useRef(false);
+  const resumeTargetRef = useRef(0);
 
   const [osdVisible, setOsdVisible] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -57,6 +62,8 @@ export default function VideoPlayer({
   const [aspectIdx, setAspectIdx] = useState(0);
   const [hudToast, setHudToast] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [retryStatus, setRetryStatus] = useState('');
+  const [manualRetryCount, setManualRetryCount] = useState(0);
   const [usingNativeFallback, setUsingNativeFallback] = useState(false);
 
   // Quality, Audio, Subtitles (CC)
@@ -298,12 +305,38 @@ export default function VideoPlayer({
     };
   }, [selectedSubtitle, subtitleTracks]);
 
-  // Fast HLS + Native Playback with pre-buffering cache tuning
+  // Reset saved reconnect timestamp when switching items/episodes
+  useEffect(function () {
+    resumeTargetRef.current = startSeconds > 0 ? startSeconds : 0;
+  }, [item && item.id, startSeconds]);
+
+  // Focus Retry Now button automatically if Stream Error appears after all auto-retries fail
+  useEffect(function () {
+    if (!errorMsg) return undefined;
+    const t = setTimeout(function () {
+      if (errorRetryBtnRef.current) {
+        try { errorRetryBtnRef.current.focus(); } catch (e) { /* ignore */ }
+      }
+    }, 30);
+    return function () { clearTimeout(t); };
+  }, [errorMsg]);
+
+  // Fast HLS + Native Playback with automatic reconnect on transient IPTV stream errors
   useEffect(function () {
     const video = videoRef.current;
     if (!video || !item || !item.url) return undefined;
 
+    let cancelled = false;
+    let retryCount = 0;
+    let retryTimer = null;
+    let stableTimer = null;
+    let hlsNetworkRetried = false;
+    let hlsMediaRetried = false;
+    let lastKnownTime = resumeTargetRef.current || 0;
+    let lastKnownDur = 0;
+
     setErrorMsg('');
+    setRetryStatus('');
     setUsingNativeFallback(false);
     setIsBuffering(true);
     setQualities([]);
@@ -313,25 +346,49 @@ export default function VideoPlayer({
     setSubtitleTracks([]);
     setSelectedSubtitle(-1);
     setActiveCueText('');
-    setCurrentTime(0);
+    setCurrentTime(lastKnownTime);
     setDuration(0);
     initialSeekDoneRef.current = false;
 
     const url = item.url;
     const isLikelyMp4 = /\.(mp4|mkv|webm|mov|m4v)(\?.*)?$/i.test(url);
 
-    const startNativePlayback = function (fallbackUrl) {
-      setUsingNativeFallback(true);
+    const clearRetryTimers = function () {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (stableTimer) {
+        clearTimeout(stableTimer);
+        stableTimer = null;
+      }
+    };
+
+    const destroyHls = function () {
       if (hlsRef.current) {
         try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
         hlsRef.current = null;
       }
+    };
+
+    const startNativePlayback = function (fallbackUrl) {
+      setUsingNativeFallback(true);
+      destroyHls();
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch (e) { /* ignore */ }
       video.src = fallbackUrl || url;
       video.load();
       video.play().catch(function () {});
     };
 
-    if (!isLikelyMp4 && Hls.isSupported()) {
+    const startHlsPlayback = function (targetUrl) {
+      setUsingNativeFallback(false);
+      destroyHls();
+      hlsNetworkRetried = false;
+      hlsMediaRetried = false;
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: item.type === 'live',
@@ -343,10 +400,11 @@ export default function VideoPlayer({
         manifestLoadingTimeOut: 8000,
       });
       hlsRef.current = hls;
-      hls.loadSource(url);
+      hls.loadSource(targetUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, function (_ev, data) {
+        if (cancelled) return;
         if (data && Array.isArray(data.levels)) {
           setQualities(
             data.levels.map(function (lvl, idx) {
@@ -365,32 +423,79 @@ export default function VideoPlayer({
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, refreshTracks);
 
       hls.on(Hls.Events.ERROR, function (_ev, data) {
-        if (data && data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && item.rawUrl && item.rawUrl !== url) {
-            hls.destroy();
-            hlsRef.current = null;
-            startNativePlayback(item.rawUrl);
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
-          } else {
-            hls.destroy();
-            hlsRef.current = null;
-            startNativePlayback(url);
-          }
+        if (cancelled || !data || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaRetried) {
+          hlsMediaRetried = true;
+          hls.recoverMediaError();
+          return;
         }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetried) {
+          hlsNetworkRetried = true;
+          hls.startLoad();
+          return;
+        }
+        destroyHls();
+        scheduleRetry('hls');
       });
-    } else {
-      startNativePlayback(url);
-    }
+    };
 
-    let lastKnownTime = 0;
-    let lastKnownDur = 0;
+    const launchStream = function (attemptNum) {
+      if (cancelled) return;
+      if (item.type !== 'live' && lastKnownTime > 0) {
+        resumeTargetRef.current = lastKnownTime;
+      }
+      initialSeekDoneRef.current = false;
+
+      if (!isLikelyMp4 && Hls.isSupported()) {
+        // Alternate between HLS and native / rawUrl across retries for maximum IPTV compatibility
+        if (attemptNum > 0 && attemptNum % 2 === 1) {
+          startNativePlayback((item.rawUrl && item.rawUrl !== url) ? item.rawUrl : url);
+        } else {
+          startHlsPlayback(url);
+        }
+      } else {
+        const nextUrl = (attemptNum % 2 === 1 && item.rawUrl && item.rawUrl !== url) ? item.rawUrl : url;
+        startNativePlayback(nextUrl);
+      }
+    };
+
+    const scheduleRetry = function (reason) {
+      if (cancelled || retryTimer) return;
+      if (stableTimer) {
+        clearTimeout(stableTimer);
+        stableTimer = null;
+      }
+      if (retryCount >= MAX_AUTO_RETRIES) {
+        setIsBuffering(false);
+        setRetryStatus('');
+        if (reason === 'disconnect' && lastKnownTime >= 5) {
+          setErrorMsg('Stream disconnected at ' + formatPlaybackTime(lastKnownTime) + ' after ' + MAX_AUTO_RETRIES + ' reconnect attempts. Your progress was saved.');
+        } else {
+          setErrorMsg('Unable to play this stream after ' + MAX_AUTO_RETRIES + ' reconnect attempts. Check the stream or press Retry Now.');
+        }
+        return;
+      }
+      retryCount += 1;
+      const attempt = retryCount;
+      const delayMs = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+      setErrorMsg('');
+      setIsBuffering(true);
+      setRetryStatus('Reconnecting to stream (Attempt ' + attempt + ' of ' + MAX_AUTO_RETRIES + ')...');
+      retryTimer = setTimeout(function () {
+        retryTimer = null;
+        if (cancelled) return;
+        launchStream(attempt);
+      }, delayMs);
+    };
+
+    launchStream(0);
 
     const onLoadedMeta = function () {
-      if (!initialSeekDoneRef.current && startSeconds > 0 && item.type !== 'live') {
+      const targetSec = resumeTargetRef.current || startSeconds || 0;
+      if (!initialSeekDoneRef.current && targetSec > 0 && item.type !== 'live') {
         try {
-          video.currentTime = startSeconds;
-          lastKnownTime = startSeconds;
+          video.currentTime = targetSec;
+          lastKnownTime = targetSec;
         } catch (e) { /* ignore */ }
         initialSeekDoneRef.current = true;
       }
@@ -403,7 +508,10 @@ export default function VideoPlayer({
     const onTimeUpdate = function () {
       const cur = video.currentTime || 0;
       const d = isFinite(video.duration) ? video.duration : 0;
-      if (cur > 0) lastKnownTime = cur;
+      if (cur > 0) {
+        lastKnownTime = cur;
+        if (item.type !== 'live') resumeTargetRef.current = cur;
+      }
       if (d > 0) lastKnownDur = d;
       setCurrentTime(cur);
       if (d > 0) setDuration(d);
@@ -455,18 +563,34 @@ export default function VideoPlayer({
       }
     };
     const onWaiting = function () { setIsBuffering(true); };
-    const onCanPlay = function () { setIsBuffering(false); };
+    const onCanPlay = function () {
+      setIsBuffering(false);
+      setRetryStatus('');
+      setErrorMsg('');
+    };
     const onPlaying = function () {
       setIsBuffering(false);
+      setRetryStatus('');
+      setErrorMsg('');
       setIsPlaying(true);
       setEpisodeEnded(false);
       if (!openedRecorded) {
         openedRecorded = true;
         emitProgress(false);
       }
+      // Once playback runs smoothly for 5s, reset retry counter so future hiccups get fresh retries
+      if (stableTimer) clearTimeout(stableTimer);
+      stableTimer = setTimeout(function () {
+        stableTimer = null;
+        if (!cancelled) retryCount = 0;
+      }, 5000);
     };
     const onEnded = function () {
       setIsPlaying(false);
+      if (item.type === 'live') {
+        scheduleRetry('disconnect');
+        return;
+      }
       const dur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
       const liveCur = video.currentTime || 0;
       const actualCur = liveCur > 0 ? liveCur : lastKnownTime;
@@ -475,17 +599,15 @@ export default function VideoPlayer({
         setEpisodeEnded(true);
         emitProgress(true);
       } else {
-        // Stream cut out early (IPTV EOF/disconnect): save real timestamp, do NOT fake 100% completion
+        // Stream cut out early (IPTV EOF/disconnect): save real timestamp & auto-reconnect!
         emitProgress(false);
-        if (actualCur >= 5) {
-          setErrorMsg('Stream disconnected at ' + formatPlaybackTime(actualCur) + '. Your progress was saved — press Back and Resume.');
-        }
+        scheduleRetry('disconnect');
       }
     };
     const onError = function () {
-      setIsBuffering(false);
+      if (cancelled) return;
       if (!hlsRef.current) {
-        setErrorMsg('Unable to play this stream on this browser/device. Check the stream URL or CORS.');
+        scheduleRetry('error');
       }
     };
 
@@ -503,6 +625,8 @@ export default function VideoPlayer({
     }
 
     return function () {
+      cancelled = true;
+      clearRetryTimers();
       if (onSaveProgress && item.type !== 'live') {
         const finalDur = (isFinite(video.duration) && video.duration > 0) ? video.duration : lastKnownDur;
         const finalCur = (video.currentTime && video.currentTime > 0) ? video.currentTime : lastKnownTime;
@@ -535,15 +659,12 @@ export default function VideoPlayer({
       if (video.textTracks && video.textTracks.removeEventListener) {
         video.textTracks.removeEventListener('addtrack', refreshTracks);
       }
-      if (hlsRef.current) {
-        try { hlsRef.current.destroy(); } catch (e) { /* ignore */ }
-        hlsRef.current = null;
-      }
+      destroyHls();
       video.pause();
       video.removeAttribute('src');
       video.load();
     };
-  }, [item, startSeconds, refreshTracks]);
+  }, [item, startSeconds, manualRetryCount, refreshTracks]);
 
   // Periodic watch progress save
   useEffect(function () {
@@ -774,6 +895,9 @@ export default function VideoPlayer({
       // 3. Middle OK / Enter button: if episode ended and Up Next banner is visible, start next episode;
       // otherwise pause/play directly unless navigating another OSD button (seek bar also toggles pause/play on OK)
       if (code === WEBOS_KEYS.OK) {
+        if (errorMsg) {
+          return;
+        }
         if (episodeEnded && nextEpisode && !osdVisible) {
           e.preventDefault();
           e.stopPropagation();
@@ -913,6 +1037,7 @@ export default function VideoPlayer({
     openDrawer,
     episodeEnded,
     nextEpisode,
+    errorMsg,
     item,
     showOsd,
     hideOsd,
@@ -987,13 +1112,13 @@ export default function VideoPlayer({
         />
       </div>
 
-      {/* IPTV Smarters Pro Animated Buffering Spinner */}
+      {/* IPTV Smarters Pro Animated Buffering / Reconnecting Spinner */}
       {isBuffering && !errorMsg && (
         <div className="smarters-player-buffering">
           <LoadingSpinner
             size={60}
-            label="Loading Stream..."
-            sublabel="Buffering for smooth playback"
+            label={retryStatus ? 'Reconnecting...' : 'Loading Stream...'}
+            sublabel={retryStatus || 'Buffering for smooth playback'}
           />
         </div>
       )}
@@ -1072,22 +1197,37 @@ export default function VideoPlayer({
         <div
           style={{
             position: 'absolute',
-            top: '40%',
+            top: '38%',
             left: '15%',
             right: '15%',
             padding: 28,
             borderRadius: 16,
-            backgroundColor: 'rgba(12, 16, 24, 0.94)',
+            backgroundColor: 'rgba(12, 16, 24, 0.95)',
             border: '2px solid rgba(239, 68, 68, 0.5)',
             textAlign: 'center',
             zIndex: 25,
           }}
+          onClick={function (e) { e.stopPropagation(); }}
         >
           <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 10 }}>Stream Error</div>
-          <div style={{ fontSize: 16, color: '#fca5a5', marginBottom: 18 }}>{errorMsg}</div>
-          <button type="button" data-focusable="true" className="tv-btn primary" onClick={onClose}>
-            Back to Browse
-          </button>
+          <div style={{ fontSize: 16, color: '#fca5a5', marginBottom: 20 }}>{errorMsg}</div>
+          <div className="btn-row" style={{ justifyContent: 'center', marginBottom: 0 }}>
+            <button
+              ref={errorRetryBtnRef}
+              type="button"
+              data-focusable="true"
+              className="tv-btn primary"
+              onClick={function () {
+                setErrorMsg('');
+                setManualRetryCount(function (c) { return c + 1; });
+              }}
+            >
+              ↻ Retry Now
+            </button>
+            <button type="button" data-focusable="true" className="tv-btn" onClick={onClose}>
+              Back to Browse
+            </button>
+          </div>
         </div>
       )}
 
