@@ -1764,12 +1764,23 @@ select {
 
 .smarters-seek-bar {
   position: relative;
+  display: block;
   flex: 1;
-  height: 10px;
+  height: 12px;
   margin: 0 18px;
+  padding: 0;
+  border: 0;
   border-radius: 999px;
   background-color: rgba(255, 255, 255, 0.28);
   cursor: pointer;
+  text-align: left;
+}
+
+.smarters-seek-bar:focus {
+  outline: none;
+  height: 14px;
+  background-color: rgba(255, 255, 255, 0.38);
+  box-shadow: 0 0 0 3px #facc15, 0 0 18px rgba(250, 204, 21, 0.65);
 }
 
 .smarters-seek-fill {
@@ -1781,14 +1792,24 @@ select {
 
 .smarters-seek-thumb {
   position: absolute;
-  right: -9px;
-  top: -5px;
+  right: -10px;
+  top: -4px;
   width: 20px;
   height: 20px;
   border-radius: 50%;
   background-color: #ffffff;
   border: 3px solid #22d3ee;
   box-shadow: 0 0 12px rgba(34, 211, 238, 0.9);
+}
+
+.smarters-seek-bar:focus .smarters-seek-thumb {
+  width: 26px;
+  height: 26px;
+  top: -6px;
+  right: -13px;
+  background-color: #facc15;
+  border-color: #ffffff;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.95);
 }
 
 .smarters-osd-pill {

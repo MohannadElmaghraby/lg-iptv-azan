@@ -42,6 +42,7 @@ export default function VideoPlayer({
   const osdNavModeRef = useRef(false);
   const didMouseDownRef = useRef(false);
   const playPauseBtnRef = useRef(null);
+  const seekBarRef = useRef(null);
   const nextEpBannerBtnRef = useRef(null);
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
@@ -119,7 +120,7 @@ export default function VideoPlayer({
     } catch (e) { /* ignore */ }
   }, []);
 
-  const showOsd = useCallback(function (enterNavMode) {
+  const showOsd = useCallback(function (enterNavMode, preferredFocusTarget) {
     setOsdVisible(true);
     if (enterNavMode === true) {
       osdNavModeRef.current = true;
@@ -132,6 +133,14 @@ export default function VideoPlayer({
     }, 5000);
     if (enterNavMode === true) {
       setTimeout(function () {
+        if (preferredFocusTarget === 'seekbar' && seekBarRef.current) {
+          try { seekBarRef.current.focus(); } catch (e) { /* ignore */ }
+          return;
+        }
+        if (preferredFocusTarget === 'play' && playPauseBtnRef.current) {
+          try { playPauseBtnRef.current.focus(); } catch (e) { /* ignore */ }
+          return;
+        }
         const osdEl = document.querySelector('.player-osd');
         if (osdEl && (!document.activeElement || !osdEl.contains(document.activeElement))) {
           if (playPauseBtnRef.current) {
@@ -699,16 +708,16 @@ export default function VideoPlayer({
   // - OK: pause/play directly (unless navigating another OSD button)
   // - Back: close drawer -> hide OSD -> exit video
   useEffect(function () {
-    const startArrowKeySeek = function (dir) {
+    const startArrowKeySeek = function (dir, keepNavMode) {
       stopKeyHoldSeek();
       keyHoldDirRef.current = dir;
       keyHoldStepsRef.current = 1;
-      seekBy(dir * 10, false);
+      seekBy(dir * 10, Boolean(keepNavMode));
       keyHoldTimeoutRef.current = setTimeout(function () {
         keyHoldIntervalRef.current = setInterval(function () {
           keyHoldStepsRef.current += 1;
           const step = keyHoldStepsRef.current >= 7 ? 60 : keyHoldStepsRef.current >= 3 ? 30 : 10;
-          seekBy(dir * step, false);
+          seekBy(dir * step, Boolean(keepNavMode));
         }, 240);
       }, 360);
     };
@@ -763,7 +772,7 @@ export default function VideoPlayer({
       }
 
       // 3. Middle OK / Enter button: if episode ended and Up Next banner is visible, start next episode;
-      // otherwise pause/play directly unless navigating another OSD button
+      // otherwise pause/play directly unless navigating another OSD button (seek bar also toggles pause/play on OK)
       if (code === WEBOS_KEYS.OK) {
         if (episodeEnded && nextEpisode && !osdVisible) {
           e.preventDefault();
@@ -780,7 +789,8 @@ export default function VideoPlayer({
           active &&
           active.tagName === 'BUTTON' &&
           osdEl.contains(active) &&
-          active !== playPauseBtnRef.current;
+          active !== playPauseBtnRef.current &&
+          active !== seekBarRef.current;
 
         if (!onOtherOsdButton) {
           e.preventDefault();
@@ -798,20 +808,25 @@ export default function VideoPlayer({
         e.stopPropagation();
         const dir = code === WEBOS_KEYS.FAST_FORWARD ? 1 : -1;
         if (e.repeat && keyHoldDirRef.current === dir) return;
-        startArrowKeySeek(dir);
+        const onSeekBar = Boolean(seekBarRef.current && document.activeElement === seekBarRef.current);
+        startArrowKeySeek(dir, onSeekBar);
         return;
       }
 
-      // 5. Left / Right arrows: immediately seek -10s / +10s and show OSD bar (unless already navigating OSD buttons via Up/Down)
+      // 5. Left / Right arrows:
+      // - When OSD is hidden, in quick-seek mode, OR focused on the timeline seek bar:
+      //   Left seeks -10s back and Right seeks +10s forward (hold accelerates ±10s -> ±30s -> ±60s).
+      // - Otherwise, navigate horizontally across OSD buttons.
       if (code === WEBOS_KEYS.LEFT || code === WEBOS_KEYS.RIGHT) {
-        const inButtonNav = osdVisible && osdNavModeRef.current;
+        const onSeekBar = Boolean(seekBarRef.current && document.activeElement === seekBarRef.current);
+        const inButtonNav = osdVisible && osdNavModeRef.current && !onSeekBar;
         if (!inButtonNav) {
           e.preventDefault();
           e.stopPropagation();
           if (item && item.type !== 'live') {
             const dir = code === WEBOS_KEYS.RIGHT ? 1 : -1;
             if (e.repeat && keyHoldDirRef.current === dir) return;
-            startArrowKeySeek(dir);
+            startArrowKeySeek(dir, onSeekBar);
           }
           return;
         }
@@ -833,12 +848,37 @@ export default function VideoPlayer({
         return;
       }
 
-      // 7. Up / Down arrows: open player controls (OSD) and enter button navigation mode
+      // 7. Up / Down arrows:
+      // Predictable 3-row VOD navigation: Top Bar <-> Timeline Seek Bar (current time) <-> Bottom Controls (-10s / Play / +10s)
       if (code === WEBOS_KEYS.UP || code === WEBOS_KEYS.DOWN) {
+        const isVod = Boolean(item && item.type !== 'live');
         if (!osdVisible || !osdNavModeRef.current) {
           e.preventDefault();
           e.stopPropagation();
-          showOsd(true);
+          showOsd(true, code === WEBOS_KEYS.UP && isVod ? 'seekbar' : 'play');
+          return;
+        }
+        const active = document.activeElement;
+        const bottomEl = document.querySelector('.smarters-bottom-controls');
+        const topEl = document.querySelector('.smarters-player-top');
+        const onSeekBar = Boolean(seekBarRef.current && active === seekBarRef.current);
+
+        if (code === WEBOS_KEYS.UP && isVod && seekBarRef.current && bottomEl && active && bottomEl.contains(active)) {
+          e.preventDefault();
+          e.stopPropagation();
+          showOsd(true, 'seekbar');
+          return;
+        }
+        if (code === WEBOS_KEYS.DOWN && onSeekBar && playPauseBtnRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          showOsd(true, 'play');
+          return;
+        }
+        if (code === WEBOS_KEYS.DOWN && !openDrawer && isVod && seekBarRef.current && topEl && active && topEl.contains(active)) {
+          e.preventDefault();
+          e.stopPropagation();
+          showOsd(true, 'seekbar');
           return;
         }
         showOsd(true);
@@ -1285,11 +1325,24 @@ export default function VideoPlayer({
             {item.type !== 'live' ? (
               <div className="smarters-seek-row">
                 <span className="smarters-time-text">{formatPlaybackTime(currentTime)}</span>
-                <div className="smarters-seek-bar" onClick={handleSeekBarClick}>
+                <button
+                  ref={seekBarRef}
+                  type="button"
+                  data-focusable="true"
+                  className="smarters-seek-bar"
+                  role="slider"
+                  aria-label="Video timeline"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.floor(duration || 0)}
+                  aria-valuenow={Math.floor(currentTime || 0)}
+                  aria-valuetext={formatPlaybackTime(currentTime)}
+                  onClick={handleSeekBarClick}
+                  title="Left / Right: ±10s • Hold: Fast Seek • OK: Play/Pause"
+                >
                   <div className="smarters-seek-fill" style={{ width: progressPct + '%' }}>
                     <div className="smarters-seek-thumb" />
                   </div>
-                </div>
+                </button>
                 <span className="smarters-time-text" style={{ textAlign: 'right' }}>
                   {duration > 0 ? formatPlaybackTime(duration) : '--:--'}
                 </span>
@@ -1310,7 +1363,7 @@ export default function VideoPlayer({
             <div className="smarters-bottom-controls">
               <div className="smarters-bottom-side">
                 <div style={{ fontSize: 14, color: '#94a3b8' }}>
-                  OK: Pause • ◀ / ▶: ±10s (Hold: Fast) • ▲ / ▼: Controls • Back: Hide / Exit
+                  OK: Pause • ◀ / ▶: ±10s (Hold: Fast) • ▲: Timeline • ▼: Controls • Back: Hide / Exit
                 </div>
               </div>
 
