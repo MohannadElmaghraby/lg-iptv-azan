@@ -272,6 +272,7 @@ const LiveTvView = React.memo(function LiveTvView({
   const prevPauseReasonRef = useRef(null);
   const externalPauseReasonRef = useRef(externalPauseReason);
   externalPauseReasonRef.current = externalPauseReason;
+  const epgCacheRef = useRef(Object.create(null));
 
   // Measure the exact screen rect of the preview slot so the document.body video portal aligns pixel-perfectly
   const measurePreviewSlot = useCallback(function () {
@@ -279,14 +280,25 @@ const LiveTvView = React.memo(function LiveTvView({
     if (!slot || !slot.getBoundingClientRect) return;
     const r = slot.getBoundingClientRect();
     if (r && r.width > 100 && r.height > 100) {
-      setPreviewRect({
-        top: Math.round(r.top),
-        left: Math.round(r.left),
-        width: Math.round(r.width),
-        height: Math.round(r.height),
+      const nextTop = Math.round(r.top);
+      const nextLeft = Math.round(r.left);
+      const nextWidth = Math.round(r.width);
+      const nextHeight = Math.round(r.height);
+      setPreviewRect(function (prev) {
+        if (
+          prev.top === nextTop &&
+          prev.left === nextLeft &&
+          prev.width === nextWidth &&
+          prev.height === nextHeight
+        ) {
+          return prev;
+        }
+        return { top: nextTop, left: nextLeft, width: nextWidth, height: nextHeight };
       });
     }
   }, []);
+
+  const hasActiveChannel = Boolean(activeChannel);
 
   useEffect(function () {
     measurePreviewSlot();
@@ -301,7 +313,21 @@ const LiveTvView = React.memo(function LiveTvView({
       clearTimeout(t);
       window.removeEventListener('resize', measurePreviewSlot);
     };
-  }, [measurePreviewSlot, activeChannel, isFullScreen]);
+  }, [measurePreviewSlot, hasActiveChannel, isFullScreen]);
+
+  // Cleanly release hardware decoder when leaving Live TV completely
+  useEffect(function () {
+    return function () {
+      const video = videoRef.current;
+      if (video) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch (e) { /* ignore */ }
+      }
+    };
+  }, []);
 
   // Defer heavy bucketing by 1 animation frame so opening Live TV shows the loading spinner immediately
   useEffect(function () {
@@ -530,15 +556,33 @@ const LiveTvView = React.memo(function LiveTvView({
     }
   }, []);
 
-  // Fetch Now Playing & Up Next EPG whenever activeChannel changes
+  // Fetch Now Playing & Up Next EPG (cached 5 min, deferred 450ms so Live TV video starts first with zero contention)
   useEffect(function () {
     let active = true;
+    let deferTimer = null;
+    if (!activeChannel || activeChannel.source !== 'xtream' || !activeChannel.streamId || !xtreamCreds) {
+      setEpgList([]);
+      setEpgLoading(false);
+      return undefined;
+    }
+
+    const cacheKey = String(activeChannel.streamId);
+    const cached = epgCacheRef.current[cacheKey];
+    if (cached && (Date.now() - cached.ts) < 300000) {
+      setEpgList(cached.list);
+      setEpgLoading(false);
+      return undefined;
+    }
+
     setEpgList([]);
-    if (activeChannel && activeChannel.source === 'xtream' && activeChannel.streamId && xtreamCreds) {
-      setEpgLoading(true);
+    setEpgLoading(true);
+    deferTimer = setTimeout(function () {
+      if (!active) return;
       fetchXtreamShortEpg(xtreamCreds, activeChannel.streamId, 4)
         .then(function (list) {
-          if (active) setEpgList(list || []);
+          const safeList = list || [];
+          epgCacheRef.current[cacheKey] = { ts: Date.now(), list: safeList };
+          if (active) setEpgList(safeList);
         })
         .catch(function () {
           if (active) setEpgList([]);
@@ -546,10 +590,12 @@ const LiveTvView = React.memo(function LiveTvView({
         .finally(function () {
           if (active) setEpgLoading(false);
         });
-    } else {
-      setEpgLoading(false);
-    }
-    return function () { active = false; };
+    }, 450);
+
+    return function () {
+      active = false;
+      if (deferTimer) clearTimeout(deferTimer);
+    };
   }, [activeChannel, xtreamCreds]);
 
   // Fast HLS + Native Live Stream Playback with deep buffer, silent background HLS recovery & stall watchdog
@@ -725,16 +771,20 @@ const LiveTvView = React.memo(function LiveTvView({
       const isRetry = attemptNum > 0;
 
       if (preferNative) {
-        // LG webOS native hardware player first (~0.5-1s start, zero Web Worker / JS transmuxing / CORS delay):
-        // Attempt 0: native primary URL -> Attempt 1: native rawUrl (.ts) -> Attempt 2: hls.js -> Attempt 3+: native
+        // LG webOS native hardware player first:
+        // On Xtream servers, direct MPEG-TS (.ts rawUrl) streams keyframes immediately (~0.5-1s,
+        // matching IPTV Smarters / IBO Player) without waiting for server-side HLS segment generation!
+        // Attempt 0: native rawUrl (.ts if available, else .m3u8) -> Attempt 1: native .m3u8 (url) -> Attempt 2: hls.js
+        const firstNative = rawUrl !== url ? rawUrl : url;
+        const secondNative = rawUrl !== url ? url : rawUrl;
         if (attemptNum === 0) {
-          startNative(url, false);
-        } else if (attemptNum === 1 && rawUrl !== url) {
-          startNative(rawUrl, true);
+          startNative(firstNative, false);
+        } else if (attemptNum === 1 && secondNative !== firstNative) {
+          startNative(secondNative, true);
         } else if (attemptNum <= 2 && !isLikelyMp4 && Hls.isSupported()) {
           startHls(url);
         } else {
-          startNative(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url, true);
+          startNative(attemptNum % 2 === 1 ? secondNative : firstNative, true);
         }
         return;
       }
@@ -798,7 +848,7 @@ const LiveTvView = React.memo(function LiveTvView({
     watchdog.start();
 
     const onWaiting = function () { setIsBuffering(true); };
-    const onCanPlay = function () {
+    const onFirstFrame = function () {
       setIsBuffering(false);
       setRetryStatus('');
       setStreamError('');
@@ -828,7 +878,8 @@ const LiveTvView = React.memo(function LiveTvView({
     };
 
     video.addEventListener('waiting', onWaiting);
-    video.addEventListener('canplay', onCanPlay);
+    video.addEventListener('loadeddata', onFirstFrame);
+    video.addEventListener('canplay', onFirstFrame);
     video.addEventListener('playing', onPlaying);
     video.addEventListener('ended', onEnded);
     video.addEventListener('error', onError);
@@ -838,14 +889,14 @@ const LiveTvView = React.memo(function LiveTvView({
       watchdog.stop();
       clearRetryTimers();
       video.removeEventListener('waiting', onWaiting);
-      video.removeEventListener('canplay', onCanPlay);
+      video.removeEventListener('loadeddata', onFirstFrame);
+      video.removeEventListener('canplay', onFirstFrame);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('error', onError);
       destroyHls();
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
+      // Pause cleanly without destroying the LG webOS hardware decoder pipeline between channel zaps
+      try { video.pause(); } catch (e) { /* ignore */ }
     };
   }, [activeChannel, manualRetryCount]);
 
@@ -1437,6 +1488,7 @@ const LiveTvView = React.memo(function LiveTvView({
                 width={isFullScreen ? 1920 : previewRect.width}
                 height={isFullScreen ? 1080 : previewRect.height}
                 preload="auto"
+                autoPlay
                 style={Object.assign({}, aspectMode.style, { backgroundColor: 'transparent' })}
                 playsInline
               />

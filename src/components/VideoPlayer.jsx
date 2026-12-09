@@ -515,14 +515,16 @@ export default function VideoPlayer({
       const isRetry = attemptNum > 0;
 
       if (preferNativeLive) {
+        const firstNative = rawUrl !== url ? rawUrl : url;
+        const secondNative = rawUrl !== url ? url : rawUrl;
         if (attemptNum === 0) {
-          startNativePlayback(url, false);
-        } else if (attemptNum === 1 && rawUrl !== url) {
-          startNativePlayback(rawUrl, true);
+          startNativePlayback(firstNative, false);
+        } else if (attemptNum === 1 && secondNative !== firstNative) {
+          startNativePlayback(secondNative, true);
         } else if (attemptNum <= 2 && !isLikelyMp4 && Hls.isSupported()) {
           startHlsPlayback(url);
         } else {
-          startNativePlayback(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url, true);
+          startNativePlayback(attemptNum % 2 === 1 ? secondNative : firstNative, true);
         }
         return;
       }
@@ -727,6 +729,7 @@ export default function VideoPlayer({
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('waiting', onWaiting);
+    video.addEventListener('loadeddata', onCanPlay);
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('playing', onPlaying);
     video.addEventListener('ended', onEnded);
@@ -765,6 +768,7 @@ export default function VideoPlayer({
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('loadeddata', onCanPlay);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('ended', onEnded);
@@ -1220,6 +1224,7 @@ export default function VideoPlayer({
           ref={videoRef}
           className="player-video-el"
           preload="auto"
+          autoPlay
           style={aspectMode.style}
           playsInline
         />
