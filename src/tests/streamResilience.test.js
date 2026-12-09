@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import Hls from 'hls.js';
 import {
   buildResilientHlsConfig,
+  isWebOsTv,
+  shouldPreferNativeLive,
   getBufferedAheadSeconds,
   getBufferedEndPercent,
   canSoftRecoverHlsInBackground,
@@ -18,7 +20,7 @@ function makeTimeRanges(pairs) {
 }
 
 describe('Stream Buffer Resilience & Background Recovery', () => {
-  it('builds valid hls.js configs for Live TV and VOD with deep forward buffer and lean back-buffer', () => {
+  it('builds valid hls.js configs with fast Live TV start and deep mid-stream resilience', () => {
     const liveCfg = buildResilientHlsConfig(true);
     const vodCfg = buildResilientHlsConfig(false);
 
@@ -28,17 +30,41 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     }
 
     expect(liveCfg.lowLatencyMode).toBe(false);
+    expect(liveCfg.startFragPrefetch).toBe(true);
     expect(liveCfg.maxBufferLength).toBe(30);
     expect(liveCfg.backBufferLength).toBe(15);
-    expect(liveCfg.liveSyncDurationCount).toBe(4);
+    expect(liveCfg.liveSyncDurationCount).toBe(2);
+    // Initial manifest fails fast (1 retry) so CORS/manifest errors never stall startup
+    expect(liveCfg.manifestLoadPolicy.default.errorRetry.maxNumRetry).toBe(1);
+    expect(liveCfg.manifestLoadPolicy.default.timeoutRetry.maxNumRetry).toBe(1);
+    // Mid-stream fragments/playlists keep generous silent background retries
     expect(liveCfg.fragLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(8);
     expect(liveCfg.playlistLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(6);
-    expect(liveCfg.manifestLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(5);
 
     expect(vodCfg.lowLatencyMode).toBe(false);
     expect(vodCfg.maxBufferLength).toBe(45);
     expect(vodCfg.maxMaxBufferLength).toBe(90);
     expect(vodCfg.backBufferLength).toBe(15);
+  });
+
+  it('prefers native hardware Live TV playback on LG webOS and native-HLS browsers', () => {
+    // Plain jsdom / desktop Chrome without native HLS -> false (uses hls.js)
+    const noNativeVideo = { canPlayType: () => '' };
+    expect(isWebOsTv()).toBe(false);
+    expect(shouldPreferNativeLive(noNativeVideo)).toBe(false);
+
+    // Native HLS capable <video> (Safari / webOS) -> true
+    const nativeHlsVideo = { canPlayType: (t) => (t === 'application/vnd.apple.mpegurl' ? 'maybe' : '') };
+    expect(shouldPreferNativeLive(nativeHlsVideo)).toBe(true);
+
+    // LG webOS global detected -> true even if canPlayType returns ''
+    window.webOS = { platformBack: () => {} };
+    try {
+      expect(isWebOsTv()).toBe(true);
+      expect(shouldPreferNativeLive(noNativeVideo)).toBe(true);
+    } finally {
+      delete window.webOS;
+    }
   });
 
   it('accurately measures buffered seconds ahead and buffered timeline percent', () => {

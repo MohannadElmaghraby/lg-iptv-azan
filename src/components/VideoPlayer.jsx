@@ -10,6 +10,7 @@ import {
   RETRY_BACKOFF_MS,
   MAX_BG_HLS_RECOVERIES,
   buildResilientHlsConfig,
+  shouldPreferNativeLive,
   getBufferedAheadSeconds,
   getBufferedEndPercent,
   canSoftRecoverHlsInBackground,
@@ -344,6 +345,7 @@ export default function VideoPlayer({
     let exhausted = false;
     let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
+    let hasLoadedManifest = false;
     let lastKnownTime = resumeTargetRef.current || 0;
     let lastKnownDur = 0;
     let lastBufferedRounded = -1;
@@ -365,7 +367,9 @@ export default function VideoPlayer({
     initialSeekDoneRef.current = false;
 
     const url = item.url;
+    const rawUrl = item.rawUrl || url;
     const isLikelyMp4 = /\.(mp4|mkv|webm|mov|m4v)(\?.*)?$/i.test(url);
+    const preferNativeLive = item.type === 'live' && shouldPreferNativeLive(video);
 
     const clearRetryTimers = function () {
       if (retryTimer) {
@@ -403,16 +407,21 @@ export default function VideoPlayer({
       }
     };
 
-    const startNativePlayback = function (fallbackUrl) {
+    const startNativePlayback = function (fallbackUrl, isRetry) {
       setUsingNativeFallback(true);
       destroyHls();
-      try {
-        video.pause();
-        video.removeAttribute('src');
+      const nextSrc = fallbackUrl || url;
+      if (isRetry) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch (e) { /* ignore */ }
+      }
+      video.src = nextSrc;
+      if (isRetry) {
         video.load();
-      } catch (e) { /* ignore */ }
-      video.src = fallbackUrl || url;
-      video.load();
+      }
       video.play().catch(function () {});
     };
 
@@ -421,6 +430,7 @@ export default function VideoPlayer({
       destroyHls();
       bgHlsRecoveries = 0;
       hlsMediaRetried = false;
+      hasLoadedManifest = false;
       const hls = new Hls(buildResilientHlsConfig(item.type === 'live'));
       hlsRef.current = hls;
       hls.loadSource(targetUrl);
@@ -428,6 +438,7 @@ export default function VideoPlayer({
 
       hls.on(Hls.Events.MANIFEST_PARSED, function (_ev, data) {
         if (cancelled) return;
+        hasLoadedManifest = true;
         if (data && Array.isArray(data.levels)) {
           setQualities(
             data.levels.map(function (lvl, idx) {
@@ -460,6 +471,13 @@ export default function VideoPlayer({
           return;
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          // If manifest failed before playback ever started (e.g. CORS blocked),
+          // immediately switch to native hardware <video> with 0ms delay!
+          if (!hasLoadedManifest) {
+            destroyHls();
+            startNativePlayback(rawUrl !== url ? rawUrl : url, false);
+            return;
+          }
           const ahead = getBufferedAheadSeconds(video);
           // If buffered video is still playing ahead, silently reconnect in the background
           // WITHOUT destroying hls or interrupting the picture!
@@ -494,17 +512,31 @@ export default function VideoPlayer({
       }
       initialSeekDoneRef.current = false;
       watchdog.reset(false);
+      const isRetry = attemptNum > 0;
+
+      if (preferNativeLive) {
+        if (attemptNum === 0) {
+          startNativePlayback(url, false);
+        } else if (attemptNum === 1 && rawUrl !== url) {
+          startNativePlayback(rawUrl, true);
+        } else if (attemptNum <= 2 && !isLikelyMp4 && Hls.isSupported()) {
+          startHlsPlayback(url);
+        } else {
+          startNativePlayback(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url, true);
+        }
+        return;
+      }
 
       if (!isLikelyMp4 && Hls.isSupported()) {
         // Alternate between HLS and native / rawUrl across retries for maximum IPTV compatibility
         if (attemptNum > 0 && attemptNum % 2 === 1) {
-          startNativePlayback((item.rawUrl && item.rawUrl !== url) ? item.rawUrl : url);
+          startNativePlayback(rawUrl !== url ? rawUrl : url, isRetry);
         } else {
           startHlsPlayback(url);
         }
       } else {
-        const nextUrl = (attemptNum % 2 === 1 && item.rawUrl && item.rawUrl !== url) ? item.rawUrl : url;
-        startNativePlayback(nextUrl);
+        const nextUrl = (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url;
+        startNativePlayback(nextUrl, isRetry);
       }
     };
 

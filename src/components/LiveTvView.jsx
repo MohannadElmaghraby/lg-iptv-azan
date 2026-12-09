@@ -17,6 +17,7 @@ import {
   RETRY_BACKOFF_MS,
   MAX_BG_HLS_RECOVERIES,
   buildResilientHlsConfig,
+  shouldPreferNativeLive,
   getBufferedAheadSeconds,
   canSoftRecoverHlsInBackground,
   createStallWatchdog,
@@ -569,6 +570,7 @@ const LiveTvView = React.memo(function LiveTvView({
     let exhausted = false;
     let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
+    let hasLoadedManifest = false;
 
     setStreamError('');
     setRetryStatus('');
@@ -580,7 +582,9 @@ const LiveTvView = React.memo(function LiveTvView({
     setSelectedAudio(0);
 
     const url = activeChannel.url;
+    const rawUrl = activeChannel.rawUrl || url;
     const isLikelyMp4 = /\.(mp4|mkv|webm|mov|m4v)(\?.*)?$/i.test(url);
+    const preferNative = shouldPreferNativeLive(video);
 
     const clearRetryTimers = function () {
       if (retryTimer) {
@@ -626,16 +630,22 @@ const LiveTvView = React.memo(function LiveTvView({
       }
     };
 
-    const startNative = function (fallbackUrl) {
+    const startNative = function (targetUrl, isRetry) {
       setUsingNativeFallback(true);
       destroyHls();
-      try {
-        video.pause();
-        video.removeAttribute('src');
+      const nextSrc = targetUrl || url;
+      if (isRetry) {
+        // Full decoder reset only when retrying after an error/stall
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch (e) { /* ignore */ }
+      }
+      video.src = nextSrc;
+      if (isRetry) {
         video.load();
-      } catch (e) { /* ignore */ }
-      video.src = fallbackUrl || url;
-      video.load();
+      }
       video.play().catch(function () {});
     };
 
@@ -644,6 +654,7 @@ const LiveTvView = React.memo(function LiveTvView({
       destroyHls();
       bgHlsRecoveries = 0;
       hlsMediaRetried = false;
+      hasLoadedManifest = false;
       const hls = new Hls(buildResilientHlsConfig(true));
       hlsRef.current = hls;
       hls.loadSource(targetUrl);
@@ -651,6 +662,7 @@ const LiveTvView = React.memo(function LiveTvView({
 
       hls.on(Hls.Events.MANIFEST_PARSED, function (_ev, data) {
         if (cancelled) return;
+        hasLoadedManifest = true;
         if (data && Array.isArray(data.levels)) {
           setQualities(
             data.levels.map(function (lvl, idx) {
@@ -676,6 +688,13 @@ const LiveTvView = React.memo(function LiveTvView({
           return;
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          // If manifest failed before playback ever started (e.g. CORS blocked on Xtream server),
+          // immediately switch to native hardware <video> with 0ms delay!
+          if (!hasLoadedManifest) {
+            destroyHls();
+            startNative(rawUrl !== url ? rawUrl : url, false);
+            return;
+          }
           const ahead = getBufferedAheadSeconds(video);
           if (canSoftRecoverHlsInBackground(ahead, bgHlsRecoveries, MAX_BG_HLS_RECOVERIES)) {
             bgHlsRecoveries += 1;
@@ -703,15 +722,32 @@ const LiveTvView = React.memo(function LiveTvView({
     const launchStream = function (attemptNum) {
       if (cancelled) return;
       watchdog.reset(false);
+      const isRetry = attemptNum > 0;
+
+      if (preferNative) {
+        // LG webOS native hardware player first (~0.5-1s start, zero Web Worker / JS transmuxing / CORS delay):
+        // Attempt 0: native primary URL -> Attempt 1: native rawUrl (.ts) -> Attempt 2: hls.js -> Attempt 3+: native
+        if (attemptNum === 0) {
+          startNative(url, false);
+        } else if (attemptNum === 1 && rawUrl !== url) {
+          startNative(rawUrl, true);
+        } else if (attemptNum <= 2 && !isLikelyMp4 && Hls.isSupported()) {
+          startHls(url);
+        } else {
+          startNative(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url, true);
+        }
+        return;
+      }
+
       if (!isLikelyMp4 && Hls.isSupported()) {
         if (attemptNum > 0 && attemptNum % 2 === 1) {
-          startNative((activeChannel.rawUrl && activeChannel.rawUrl !== url) ? activeChannel.rawUrl : url);
+          startNative(rawUrl !== url ? rawUrl : url, isRetry);
         } else {
           startHls(url);
         }
       } else {
-        const nextUrl = (attemptNum % 2 === 1 && activeChannel.rawUrl && activeChannel.rawUrl !== url) ? activeChannel.rawUrl : url;
-        startNative(nextUrl);
+        const nextUrl = (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url;
+        startNative(nextUrl, isRetry);
       }
     };
 

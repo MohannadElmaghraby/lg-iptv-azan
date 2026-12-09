@@ -7,46 +7,74 @@
  */
 
 export const MAX_AUTO_RETRIES = 4;
-export const RETRY_BACKOFF_MS = [1200, 2200, 3500, 5000];
+export const RETRY_BACKOFF_MS = [500, 1500, 3000, 4500];
 export const MAX_BG_HLS_RECOVERIES = 4;
 export const BG_HLS_MIN_BUFFER_SEC = 2;
 export const STALL_MID_PLAYBACK_MS = 8000;
 export const STALL_INITIAL_LOAD_MS = 12000;
 
 /**
- * Returns an hls.js@1.5.x configuration tuned for IPTV resilience on LG webOS 4.0:
- * - Disables lowLatencyMode so Live TV keeps a real buffer cushion ahead of hiccups.
- * - Configures manifestLoadPolicy, playlistLoadPolicy, and fragLoadPolicy for generous
- *   silent background retries before any fatal error is ever emitted.
- * - Bounds backBufferLength to 15s so LG OLED E8 memory stays light.
+ * Detects LG webOS Smart TVs (webOS 3/4/5/6/22+, NetCast) where native <video>
+ * decodes HLS (.m3u8) and MPEG-TS (.ts) directly in hardware via uMediaServer.
+ */
+export function isWebOsTv() {
+  if (typeof window === 'undefined') return false;
+  if (window.webOS || window.PalmSystem) return true;
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+  return /Web0S|webOS|NetCast/i.test(ua);
+}
+
+/**
+ * Returns true when Live TV should start directly on the native hardware <video> element
+ * instead of booting JS hls.js transmuxing (avoids Web Worker startup, JS CPU overhead,
+ * and CORS delays on LG webOS TVs, matching native IPTV apps' ~0.5-1s channel start).
+ */
+export function shouldPreferNativeLive(video) {
+  if (isWebOsTv()) return true;
+  if (video && typeof video.canPlayType === 'function') {
+    try {
+      const hlsSupport = video.canPlayType('application/vnd.apple.mpegurl');
+      if (hlsSupport === 'probably' || hlsSupport === 'maybe') return true;
+    } catch (e) { /* ignore */ }
+  }
+  return false;
+}
+
+/**
+ * Returns an hls.js@1.5.x configuration tuned for BOTH fast startup and mid-stream resilience:
+ * - Fast Live TV start: liveSyncDurationCount=2 + startFragPrefetch=true + fast manifest fail-over (1 retry)
+ *   so CORS-blocked or failing manifests fall back to native <video> immediately instead of stalling.
+ * - Deep mid-stream resilience: maxBufferLength 30s Live / 45s VOD, liveSyncOnStallIncrease=1,
+ *   bounded backBufferLength=15s for LG TV RAM, and persistent fragLoadPolicy / playlistLoadPolicy retries.
  */
 export function buildResilientHlsConfig(isLive) {
   const live = Boolean(isLive);
   return {
     enableWorker: true,
     lowLatencyMode: false,
+    startFragPrefetch: true,
     abrEwmaDefaultEstimate: 5000000,
     maxBufferLength: live ? 30 : 45,
     maxMaxBufferLength: live ? 60 : 90,
     backBufferLength: 15,
     maxBufferHole: 0.5,
     nudgeMaxRetry: 6,
-    liveSyncDurationCount: 4,
+    liveSyncDurationCount: 2,
     liveMaxLatencyDurationCount: 10,
     liveSyncOnStallIncrease: 1,
     manifestLoadPolicy: {
       default: {
-        maxTimeToFirstByteMs: 10000,
-        maxLoadTimeMs: 20000,
+        maxTimeToFirstByteMs: 5000,
+        maxLoadTimeMs: 10000,
         timeoutRetry: {
-          maxNumRetry: 4,
-          retryDelayMs: 600,
-          maxRetryDelayMs: 4000,
+          maxNumRetry: 1,
+          retryDelayMs: 300,
+          maxRetryDelayMs: 1000,
         },
         errorRetry: {
-          maxNumRetry: 5,
-          retryDelayMs: 800,
-          maxRetryDelayMs: 6000,
+          maxNumRetry: 1,
+          retryDelayMs: 300,
+          maxRetryDelayMs: 1000,
         },
       },
     },
