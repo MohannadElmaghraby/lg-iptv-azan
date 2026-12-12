@@ -453,3 +453,108 @@ export function resetWatchHistoryForItem(currentMap, item) {
 
   return changed ? saveWatchHistoryMap(nextMap) : currentMap;
 }
+
+function findMatchingSeasonKey(seasonKeys, rawSeason) {
+  if (!Array.isArray(seasonKeys) || seasonKeys.length === 0) return '';
+  if (rawSeason === null || rawSeason === undefined) return '';
+  const str = String(rawSeason).trim();
+  if (!str) return '';
+
+  for (let i = 0; i < seasonKeys.length; i += 1) {
+    if (String(seasonKeys[i]) === str) return seasonKeys[i];
+  }
+
+  const num = Number(str);
+  if (isFinite(num)) {
+    for (let j = 0; j < seasonKeys.length; j += 1) {
+      if (Number(seasonKeys[j]) === num) return seasonKeys[j];
+    }
+  }
+  return '';
+}
+
+function parseSeasonNumberFromTitle(title) {
+  if (!title) return null;
+  const text = String(title);
+  const seMatch = text.match(/\bS(\d{1,2})\s*E\d{1,3}\b/i);
+  if (seMatch) return Number(seMatch[1]);
+  const seasonMatch = text.match(/\bSeason\s*(\d{1,2})\b/i);
+  if (seasonMatch) return Number(seasonMatch[1]);
+  return null;
+}
+
+function matchesEpisodeEntry(ep, target) {
+  if (!ep || !target) return false;
+  if (ep.id && target.id && ep.id === target.id) return true;
+  if (ep.url && target.url && ep.url === target.url) return true;
+  if (
+    ep.season !== null && ep.season !== undefined &&
+    ep.episode !== null && ep.episode !== undefined &&
+    target.season !== null && target.season !== undefined &&
+    target.episode !== null && target.episode !== undefined &&
+    Number(ep.season) === Number(target.season) &&
+    Number(ep.episode) === Number(target.episode)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Determine which season key should be selected by default when opening a Series.
+ * - If the user has saved Continue Watching progress (mid-episode or Up Next), opens that exact season.
+ * - If the user finished the last available episode (`isEpisodeComplete`) and a newer episode now exists
+ *   (including in a newer season), opens the season containing that next episode; otherwise opens the
+ *   season of the completed episode.
+ * - Falls back to episode ID/URL matching or SxxExx title parsing when `.season` is missing.
+ * - Defaults to `seasonKeys[0]` if there is no Continue Watching progress.
+ */
+export function resolveContinueWatchingSeason(seasonKeys, episodesBySeason, savedProgress) {
+  if (!Array.isArray(seasonKeys) || seasonKeys.length === 0) return '';
+  if (!savedProgress) return seasonKeys[0];
+
+  const map = episodesBySeason && typeof episodesBySeason === 'object' ? episodesBySeason : {};
+
+  // Build ordered episode sequence once when needed for completed-episode next detection or ID/URL lookup
+  if (savedProgress.isEpisodeComplete) {
+    const ordered = [];
+    for (let s = 0; s < seasonKeys.length; s += 1) {
+      const sKey = seasonKeys[s];
+      const eps = Array.isArray(map[sKey]) ? map[sKey] : [];
+      for (let e = 0; e < eps.length; e += 1) {
+        ordered.push({ seasonKey: sKey, ep: eps[e] });
+      }
+    }
+    for (let i = 0; i < ordered.length; i += 1) {
+      if (matchesEpisodeEntry(ordered[i].ep, savedProgress)) {
+        if (i + 1 < ordered.length) {
+          return ordered[i + 1].seasonKey;
+        }
+        return ordered[i].seasonKey;
+      }
+    }
+  }
+
+  // 1. Direct `.season` match (handles both exact string and numeric '03' vs '3')
+  const byProp = findMatchingSeasonKey(seasonKeys, savedProgress.season);
+  if (byProp) return byProp;
+
+  // 2. Locate episode by ID / URL inside the loaded seasons map
+  for (let s = 0; s < seasonKeys.length; s += 1) {
+    const sKey = seasonKeys[s];
+    const eps = Array.isArray(map[sKey]) ? map[sKey] : [];
+    for (let e = 0; e < eps.length; e += 1) {
+      if (matchesEpisodeEntry(eps[e], savedProgress)) {
+        return sKey;
+      }
+    }
+  }
+
+  // 3. Fallback: parse SxxExx or "Season X" from title
+  const parsedSeason = parseSeasonNumberFromTitle(savedProgress.title);
+  const byTitle = findMatchingSeasonKey(seasonKeys, parsedSeason);
+  if (byTitle) return byTitle;
+
+  return seasonKeys[0];
+}
+

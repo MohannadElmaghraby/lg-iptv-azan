@@ -12,6 +12,7 @@ import {
   upsertWatchHistory,
   findWatchHistoryForItem,
   resetWatchHistoryForItem,
+  resolveContinueWatchingSeason,
 } from '../utils/watchProgress.js';
 
 describe('Continue Watching Resume & Remove Logic', () => {
@@ -464,4 +465,91 @@ describe('Continue Watching Resume & Remove Logic', () => {
     expect(list[0].currentTime).toBe(20);
     expect(hist.movie_55.currentTime).toBe(20);
   });
+
+  it('resolves the active Continue Watching season for multi-season series', () => {
+    const seasonsMap = {
+      '1': [
+        { id: 'ep_1_1', season: 1, episode: 1, url: 'http://example.com/s1e1.mp4', title: 'Show S01E01' },
+        { id: 'ep_1_2', season: 1, episode: 2, url: 'http://example.com/s1e2.mp4', title: 'Show S01E02' },
+      ],
+      '2': [
+        { id: 'ep_2_1', season: 2, episode: 1, url: 'http://example.com/s2e1.mp4', title: 'Show S02E01' },
+        { id: 'ep_2_2', season: 2, episode: 2, url: 'http://example.com/s2e2.mp4', title: 'Show S02E02' },
+      ],
+      '3': [
+        { id: 'ep_3_1', season: 3, episode: 1, url: 'http://example.com/s3e1.mp4', title: 'Show S03E01' },
+        { id: 'ep_3_2', season: 3, episode: 2, url: 'http://example.com/s3e2.mp4', title: 'Show S03E02' },
+      ],
+    };
+    const keys = ['1', '2', '3'];
+
+    // 1. No saved progress -> Season 1
+    expect(resolveContinueWatchingSeason(keys, seasonsMap, null)).toBe('1');
+
+    // 2. Mid-episode Continue Watching in Season 3 -> Season 3
+    expect(
+      resolveContinueWatchingSeason(keys, seasonsMap, {
+        id: 'ep_3_2',
+        season: 3,
+        episode: 2,
+        currentTime: 640,
+        duration: 2400,
+      })
+    ).toBe('3');
+
+    // 3. Up Next in Season 2 -> Season 2
+    expect(
+      resolveContinueWatchingSeason(keys, seasonsMap, {
+        id: 'ep_2_1',
+        season: 2,
+        episode: 1,
+        isUpNext: true,
+      })
+    ).toBe('2');
+
+    // 4. Finished last episode of Season 2, and Season 3 Episode 1 is now available -> Season 3!
+    expect(
+      resolveContinueWatchingSeason(keys, seasonsMap, {
+        id: 'ep_2_2',
+        season: 2,
+        episode: 2,
+        isEpisodeComplete: true,
+      })
+    ).toBe('3');
+
+    // 5. Finished very last episode of Season 3, no newer episode yet -> stays on Season 3
+    expect(
+      resolveContinueWatchingSeason(keys, seasonsMap, {
+        id: 'ep_3_2',
+        season: 3,
+        episode: 2,
+        isEpisodeComplete: true,
+      })
+    ).toBe('3');
+
+    // 6. Zero-padded season keys ('01', '02', '03') with numeric season: 3 -> matches '03'
+    expect(
+      resolveContinueWatchingSeason(['01', '02', '03'], { '01': [], '02': [], '03': [] }, {
+        id: 'ep_3_1',
+        season: 3,
+        episode: 1,
+      })
+    ).toBe('03');
+
+    // 7. Missing `.season` field -> resolves via episode URL lookup or SxxExx title fallback
+    expect(
+      resolveContinueWatchingSeason(keys, seasonsMap, {
+        id: 'shifted_id',
+        url: 'http://example.com/s2e2.mp4',
+        title: 'Some Title',
+      })
+    ).toBe('2');
+    expect(
+      resolveContinueWatchingSeason(keys, seasonsMap, {
+        id: 'legacy_id',
+        title: 'Show - S03E01 • Pilot',
+      })
+    ).toBe('3');
+  });
 });
+

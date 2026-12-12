@@ -13,6 +13,7 @@ import {
   findWatchHistoryForItem,
   isResumableProgress,
   isContinueWatchingEntry,
+  resolveContinueWatchingSeason,
 } from '../utils/watchProgress.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
@@ -157,7 +158,7 @@ const DetailsView = React.memo(function DetailsView({
   const [error, setError] = useState('');
   const [remoteInfo, setRemoteInfo] = useState(null);
   const [episodesBySeason, setEpisodesBySeason] = useState({});
-  const [activeSeason, setActiveSeason] = useState('1');
+  const [manualSeason, setManualSeason] = useState(null);
   const [activeDetailTab, setActiveDetailTab] = useState(isSeries ? 'episodes' : 'cast'); // 'episodes' | 'cast'
   const [posterErr, setPosterErr] = useState(false);
   const [backdropErr, setBackdropErr] = useState(false);
@@ -211,6 +212,7 @@ const DetailsView = React.memo(function DetailsView({
     setError('');
     setRemoteInfo(null);
     setEpisodesBySeason({});
+    setManualSeason(null);
     setPosterErr(false);
     setBackdropErr(false);
     setActiveDetailTab(selectedPerson ? 'cast' : (isSeries ? 'episodes' : 'cast'));
@@ -227,8 +229,6 @@ const DetailsView = React.memo(function DetailsView({
           if (!active) return;
           setRemoteInfo(res.info || {});
           setEpisodesBySeason(res.episodesBySeason || {});
-          const seasons = Object.keys(res.episodesBySeason || {});
-          if (seasons.length > 0) setActiveSeason(seasons[0]);
         })
         .catch(function (err) {
           if (active) setError(err.message || 'Unable to load series details from server.');
@@ -305,14 +305,6 @@ const DetailsView = React.memo(function DetailsView({
     });
   }, [effectiveEpisodesBySeason]);
 
-  useEffect(function () {
-    if (seasonKeys.length > 0 && !effectiveEpisodesBySeason[activeSeason]) {
-      setActiveSeason(seasonKeys[0]);
-    }
-  }, [seasonKeys, activeSeason, effectiveEpisodesBySeason]);
-
-  const activeEpisodes = effectiveEpisodesBySeason[activeSeason] || [];
-
   // Universal Resume / Continue Watching detection (works whether opened from Continue Watching, Categories, Search, or Favorites!)
   const savedProgress = useMemo(function () {
     if (!item || !Array.isArray(watchProgress)) return null;
@@ -339,6 +331,23 @@ const DetailsView = React.memo(function DetailsView({
     }
     return null;
   }, [item, watchProgress, isSeries, seasonKeys, effectiveEpisodesBySeason]);
+
+  const defaultSeasonKey = useMemo(function () {
+    return resolveContinueWatchingSeason(seasonKeys, effectiveEpisodesBySeason, savedProgress);
+  }, [seasonKeys, effectiveEpisodesBySeason, savedProgress]);
+
+  const isValidManualSeason = Boolean(
+    manualSeason &&
+    item &&
+    manualSeason.itemId === item.id &&
+    effectiveEpisodesBySeason[manualSeason.season]
+  );
+
+  const activeSeason = isValidManualSeason
+    ? manualSeason.season
+    : (defaultSeasonKey || seasonKeys[0] || '1');
+
+  const activeEpisodes = effectiveEpisodesBySeason[activeSeason] || [];
 
   const info = remoteInfo || {};
   const castNames = useMemo(function () {
@@ -976,7 +985,7 @@ const DetailsView = React.memo(function DetailsView({
                         type="button"
                         data-focusable="true"
                         className={'details-season-tab' + (activeSeason === sKey ? ' active' : '')}
-                        onClick={function () { setActiveSeason(sKey); }}
+                        onClick={function () { setManualSeason({ itemId: item.id, season: sKey }); }}
                       >
                         Season {sKey} ({epCount})
                       </button>
@@ -1002,6 +1011,16 @@ const DetailsView = React.memo(function DetailsView({
                       ? epHist.percent
                       : (resumable && epProg && epProg.progressPercent > 0 ? epProg.progressPercent : 0);
                     const isCompleted = Boolean((epHist && epHist.completed) || watchedPct >= 100);
+                    const upNextTarget = nextAfterCompleted || (savedProgress && savedProgress.isUpNext ? savedProgress : null);
+                    const isUpNextEp = Boolean(
+                      upNextTarget && (
+                        (ep.id && upNextTarget.id && ep.id === upNextTarget.id) ||
+                        (ep.url && upNextTarget.url && ep.url === upNextTarget.url) ||
+                        (ep.season && ep.episode && upNextTarget.season && upNextTarget.episode &&
+                          Number(ep.season) === Number(upNextTarget.season) &&
+                          Number(ep.episode) === Number(upNextTarget.episode))
+                      )
+                    );
                     const playable = buildPlayableEpisode(ep);
                     return (
                       <button
@@ -1042,6 +1061,10 @@ const DetailsView = React.memo(function DetailsView({
                           ) : resumable ? (
                             <div className="details-ep-resume">
                               ▶ Resume at {formatPlaybackTime(epProg.currentTime)} • {watchedPct}%
+                            </div>
+                          ) : isUpNextEp ? (
+                            <div className="details-ep-resume">
+                              ▶ Up Next
                             </div>
                           ) : watchedPct > 0 ? (
                             <div className="details-ep-opened">

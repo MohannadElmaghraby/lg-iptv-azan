@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { fetchXtreamSeriesEpisodes } from '../utils/xtreamClient.js';
-import { formatPlaybackTime, findWatchProgressForItem, isResumableProgress } from '../utils/watchProgress.js';
+import { formatPlaybackTime, findWatchProgressForItem, isResumableProgress, resolveContinueWatchingSeason } from '../utils/watchProgress.js';
 import LoadingSpinner from './LoadingSpinner.jsx';
 
 export function ResumePromptModal({ entry, onResume, onStartOver, onClose }) {
@@ -63,7 +63,7 @@ export function SeriesModal({
   const [seasons, setSeasons] = useState({});
   const [activeSeason, setActiveSeason] = useState('');
 
-  const latestSaved = seriesItem ? findWatchProgressForItem(watchProgress, seriesItem) : null;
+  const latestSaved = seriesItem ? findWatchProgressForItem(watchProgress, seriesItem, { includeSeriesStatus: true }) : null;
 
   useEffect(function () {
     if (!seriesItem || !seriesItem.isSeriesContainer) return;
@@ -75,9 +75,8 @@ export function SeriesModal({
         if (!active) return;
         const map = data.episodesBySeason || {};
         setSeasons(map);
-        const keys = Object.keys(map);
-        const savedSeason = latestSaved && latestSaved.season ? String(latestSaved.season) : '';
-        setActiveSeason(savedSeason && map[savedSeason] ? savedSeason : (keys[0] || ''));
+        const keys = Object.keys(map).sort(function (a, b) { return Number(a) - Number(b); });
+        setActiveSeason(resolveContinueWatchingSeason(keys, map, latestSaved));
         setLoading(false);
       })
       .catch(function (err) {
