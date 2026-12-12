@@ -2265,7 +2265,7 @@ select {
   color: #ffffff;
 }
 
-/* Series / Movie Bottom Tabbed Section (Episodes | Cast & Crew) */
+/* Series / Movie Bottom Tabbed Section (Seasons [next right: Cast & Crew], then Episodes below) */
 .details-seasons-section {
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   padding-top: 24px;
@@ -2275,8 +2275,8 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 22px;
+  justify-content: flex-start;
+  margin-bottom: 16px;
 }
 
 .details-main-tabs {
@@ -2286,22 +2286,23 @@ select {
 }
 
 .details-main-tab {
-  height: 52px;
-  padding: 0 28px;
-  margin-right: 14px;
+  height: 50px;
+  padding: 0 26px;
+  margin-right: 12px;
+  margin-bottom: 10px;
   border-radius: 12px;
   border: 2px solid rgba(255, 255, 255, 0.16);
   background-color: rgba(15, 23, 42, 0.84);
   color: #cbd5e1;
-  font-size: 21px;
-  font-weight: 900;
+  font-size: 20px;
+  font-weight: 800;
   cursor: pointer;
   transition: border-color 0.13s ease, background-color 0.13s ease, transform 0.13s ease;
 }
 
 .details-main-tab.active {
   border-color: #22d3ee;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32) 0%, rgba(14, 116, 144, 0.55) 100%);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.36) 0%, rgba(14, 116, 144, 0.62) 100%);
   color: #ffffff;
   box-shadow: 0 0 18px rgba(34, 211, 238, 0.28);
 }
@@ -2315,6 +2316,28 @@ select {
   transform: scale(1.04);
 }
 
+.details-cast-tab {
+  border-color: rgba(250, 204, 21, 0.34);
+  color: #fde68a;
+}
+
+.details-cast-tab.active {
+  border-color: #facc15;
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.34) 0%, rgba(161, 98, 7, 0.62) 100%);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.28);
+}
+
+.details-tabs-divider {
+  width: 2px;
+  height: 30px;
+  background-color: rgba(255, 255, 255, 0.2);
+  margin-left: 4px;
+  margin-right: 16px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
 .details-season-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -2322,15 +2345,15 @@ select {
 }
 
 .details-season-tab {
-  height: 48px;
-  padding: 0 22px;
-  margin-left: 10px;
+  height: 50px;
+  padding: 0 24px;
+  margin-right: 12px;
   margin-bottom: 10px;
-  border-radius: 999px;
+  border-radius: 12px;
   border: 2px solid rgba(255, 255, 255, 0.16);
   background-color: rgba(15, 23, 42, 0.85);
   color: #cbd5e1;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 800;
   cursor: pointer;
   transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.12s ease;
@@ -2338,8 +2361,9 @@ select {
 
 .details-season-tab.active {
   border-color: #22d3ee;
-  background-color: rgba(14, 116, 144, 0.55);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.36) 0%, rgba(14, 116, 144, 0.62) 100%);
   color: #ffffff;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.28);
 }
 
 .details-season-tab:hover,
@@ -2349,6 +2373,27 @@ select {
   background-color: #0ea5e9;
   color: #ffffff;
   transform: scale(1.04);
+}
+
+.details-episodes-subheader {
+  display: flex;
+  align-items: baseline;
+  margin-bottom: 14px;
+  padding-left: 2px;
+}
+
+.details-episodes-sub-season {
+  font-size: 20px;
+  font-weight: 900;
+  color: #f8fafc;
+  letter-spacing: 0.2px;
+  margin-right: 10px;
+}
+
+.details-episodes-sub-count {
+  font-size: 17px;
+  font-weight: 700;
+  color: #38bdf8;
 }
 
 /* Single-Column Episode Rows with Large 16:9 Image Previews */

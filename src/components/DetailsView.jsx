@@ -947,45 +947,26 @@ const DetailsView = React.memo(function DetailsView({
           </div>
         )}
 
-        {/* Bottom Tabbed Section: Episodes (Single Column with Image Previews) | Cast */}
+        {/* Bottom Tabbed Section: Seasons [next right: Cast & Crew], then Episodes for the clicked season */}
         {!isLoadingDetails && (isSeries || totalCastCount > 0) && (
           <div className="details-seasons-section">
             <div className="details-seasons-header">
-              {/* Primary Tabs: Episodes | Cast */}
-              <div className="details-main-tabs">
-                {isSeries && (
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    className={'details-main-tab' + (activeDetailTab === 'episodes' ? ' active' : '')}
-                    onClick={function () { setActiveDetailTab('episodes'); }}
-                  >
-                    Episodes ({activeEpisodes.length})
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  data-focusable="true"
-                  className={'details-main-tab' + (activeDetailTab === 'cast' ? ' active' : '')}
-                  onClick={function () { setActiveDetailTab('cast'); }}
-                >
-                  Cast &amp; Crew{totalCastCount > 0 ? (' (' + totalCastCount + ')') : ''}
-                </button>
-              </div>
-
-              {/* Season Selector Pills (shown when viewing Episodes tab) */}
-              {isSeries && activeDetailTab === 'episodes' && seasonKeys.length > 0 && (
+              {/* Season Selector Tabs directly on top of Episodes */}
+              {isSeries && seasonKeys.length > 0 && (
                 <div className="details-season-tabs">
                   {seasonKeys.map(function (sKey) {
                     const epCount = (effectiveEpisodesBySeason[sKey] || []).length;
+                    const isSeasonActive = activeDetailTab === 'episodes' && activeSeason === sKey;
                     return (
                       <button
                         key={sKey}
                         type="button"
                         data-focusable="true"
-                        className={'details-season-tab' + (activeSeason === sKey ? ' active' : '')}
-                        onClick={function () { setManualSeason({ itemId: item.id, season: sKey }); }}
+                        className={'details-season-tab' + (isSeasonActive ? ' active' : '')}
+                        onClick={function () {
+                          setManualSeason({ itemId: item.id, season: sKey });
+                          setActiveDetailTab('episodes');
+                        }}
                       >
                         Season {sKey} ({epCount})
                       </button>
@@ -993,16 +974,51 @@ const DetailsView = React.memo(function DetailsView({
                   })}
                 </div>
               )}
+
+              {/* Fallback Episodes tab only if a series has zero listed seasons */}
+              {isSeries && seasonKeys.length === 0 && (
+                <button
+                  type="button"
+                  data-focusable="true"
+                  className={'details-main-tab' + (activeDetailTab === 'episodes' ? ' active' : '')}
+                  onClick={function () { setActiveDetailTab('episodes'); }}
+                >
+                  Episodes (0)
+                </button>
+              )}
+
+              {isSeries && (
+                <div className="details-tabs-divider" aria-hidden="true" />
+              )}
+
+              {/* Cast & Crew tab right next to Seasons */}
+              <button
+                type="button"
+                data-focusable="true"
+                className={'details-main-tab details-cast-tab' + (activeDetailTab === 'cast' ? ' active' : '')}
+                onClick={function () { setActiveDetailTab('cast'); }}
+              >
+                Cast &amp; Crew{totalCastCount > 0 ? (' (' + totalCastCount + ')') : ''}
+              </button>
             </div>
 
-            {/* Single-Column Episodes List with Large Image Preview */}
+            {/* Active Season Episodes Subheader + Single-Column Episodes List */}
             {isSeries && activeDetailTab === 'episodes' && (
-              <div className="details-episodes-list">
-                {activeEpisodes.length === 0 ? (
-                  <div className="panel" style={{ color: '#94a3b8' }}>
-                    No episodes listed for Season {activeSeason}.
+              <div className="details-episodes-wrap">
+                {seasonKeys.length > 0 && (
+                  <div className="details-episodes-subheader">
+                    <span className="details-episodes-sub-season">Season {activeSeason}</span>
+                    <span className="details-episodes-sub-count">
+                      • {activeEpisodes.length} {activeEpisodes.length === 1 ? 'Episode' : 'Episodes'}
+                    </span>
                   </div>
-                ) : (
+                )}
+                <div className="details-episodes-list">
+                  {activeEpisodes.length === 0 ? (
+                    <div className="panel" style={{ color: '#94a3b8' }}>
+                      No episodes listed for Season {activeSeason}.
+                    </div>
+                  ) : (
                   activeEpisodes.map(function (ep) {
                     const epProg = findWatchProgressForItem(watchProgress, ep);
                     const epHist = findWatchHistoryForItem(watchHistory, ep);
@@ -1085,6 +1101,7 @@ const DetailsView = React.memo(function DetailsView({
                     );
                   })
                 )}
+                </div>
               </div>
             )}
 
