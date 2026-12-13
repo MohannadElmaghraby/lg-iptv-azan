@@ -1481,6 +1481,59 @@ select {
   color: #ffffff;
 }
 
+.smarters-cat-row.pinned {
+  background-color: rgba(250, 204, 21, 0.08);
+  color: #fef3c7;
+  box-shadow: inset 4px 0 0 #facc15;
+}
+
+.smarters-cat-row.pinned.active {
+  background-color: rgba(14, 116, 144, 0.32);
+  color: #ffffff;
+  box-shadow: inset 5px 0 0 #facc15;
+}
+
+.smarters-cat-row.pinned:hover,
+.smarters-cat-row.pinned:focus,
+.smarters-cat-row.pinned.active:focus {
+  outline: none;
+  background: linear-gradient(90deg, #0891b2 0%, #0ea5e9 100%);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 2px #ffffff, 0 0 18px rgba(34, 211, 238, 0.5);
+}
+
+.smarters-cat-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: rgba(8, 12, 22, 0.85);
+  color: #94a3b8;
+  font-size: 14px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.cat-pin-toast {
+  position: fixed;
+  bottom: 34px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding: 12px 24px;
+  border-radius: 999px;
+  background-color: rgba(15, 23, 42, 0.96);
+  border: 2px solid #facc15;
+  color: #fef9c3;
+  font-size: 18px;
+  font-weight: 800;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+  z-index: 950;
+  pointer-events: none;
+}
+
 /* Right Main Poster Wall */
 .smarters-main {
   flex: 1;

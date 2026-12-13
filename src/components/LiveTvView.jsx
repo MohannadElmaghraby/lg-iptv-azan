@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
+import PinnedCategoryRow from './PinnedCategoryRow.jsx';
 import {
   normalizeSearchText,
   prepareSearchIndex,
@@ -12,6 +13,11 @@ import { formatPlaybackTime } from '../utils/watchProgress.js';
 import { formatCountdown, getNextPrayerInfo } from '../utils/azan.js';
 import { fetchXtreamShortEpg } from '../utils/xtreamClient.js';
 import { WEBOS_KEYS, focusElement } from '../utils/spatialNav.js';
+import {
+  loadPinnedCategories,
+  togglePinnedCategory,
+  partitionPinnedGroups,
+} from '../utils/pinnedCategories.js';
 import {
   MAX_AUTO_RETRIES,
   RETRY_BACKOFF_MS,
@@ -252,6 +258,10 @@ const LiveTvView = React.memo(function LiveTvView({
   const [openDrawer, setOpenDrawer] = useState(null);
   const [fsOsdVisible, setFsOsdVisible] = useState(false);
   const [hudToast, setHudToast] = useState('');
+  const [pinnedCategories, setPinnedCategories] = useState(function () {
+    return loadPinnedCategories('live');
+  });
+  const [pinToast, setPinToast] = useState('');
 
   // Now Playing & Up Next EPG
   const [epgList, setEpgList] = useState([]);
@@ -272,6 +282,10 @@ const LiveTvView = React.memo(function LiveTvView({
   const hudTimerRef = useRef(null);
   const groupBufferTimerRef = useRef(null);
   const chBufferTimerRef = useRef(null);
+  const pinToastTimerRef = useRef(null);
+  const pinFocusTimerRef = useRef(null);
+  const pinnedCategoriesRef = useRef(pinnedCategories);
+  pinnedCategoriesRef.current = pinnedCategories;
   const wasPlayingRef = useRef(false);
   const prevPauseReasonRef = useRef(null);
   const externalPauseReasonRef = useRef(externalPauseReason);
@@ -455,10 +469,14 @@ const LiveTvView = React.memo(function LiveTvView({
     });
   }, [groups, catQuery]);
 
-  const visibleGroups = useMemo(function () {
-    if (filteredGroups.length <= visibleGroupCount) return filteredGroups;
-    return filteredGroups.slice(0, visibleGroupCount);
-  }, [filteredGroups, visibleGroupCount]);
+  const { pinnedGroups, unpinnedGroups } = useMemo(function () {
+    return partitionPinnedGroups(filteredGroups, pinnedCategories);
+  }, [filteredGroups, pinnedCategories]);
+
+  const visibleUnpinnedGroups = useMemo(function () {
+    if (unpinnedGroups.length <= visibleGroupCount) return unpinnedGroups;
+    return unpinnedGroups.slice(0, visibleGroupCount);
+  }, [unpinnedGroups, visibleGroupCount]);
 
   const baseChannels = useMemo(function () {
     if (!ready) return [];
@@ -492,11 +510,11 @@ const LiveTvView = React.memo(function LiveTvView({
     groupBufferTimerRef.current = setTimeout(function () {
       groupBufferTimerRef.current = null;
       setVisibleGroupCount(function (prev) {
-        if (prev >= filteredGroups.length) return prev;
-        return Math.min(filteredGroups.length, prev + GROUPS_BATCH);
+        if (prev >= unpinnedGroups.length) return prev;
+        return Math.min(unpinnedGroups.length, prev + GROUPS_BATCH);
       });
     }, 65);
-  }, [filteredGroups.length]);
+  }, [unpinnedGroups.length]);
 
   const scheduleMoreChannels = useCallback(function () {
     if (chBufferTimerRef.current) return;
@@ -509,12 +527,39 @@ const LiveTvView = React.memo(function LiveTvView({
     }, 65);
   }, [filteredChannels.length]);
 
+  const handleTogglePinCategory = useCallback(function (groupName) {
+    if (!groupName) return;
+    const res = togglePinnedCategory(pinnedCategoriesRef.current, groupName, 'live');
+    setPinnedCategories(res.list);
+    setPinToast(res.pinned ? ('Pinned "' + groupName + '" to top') : ('Unpinned "' + groupName + '"'));
+    if (pinToastTimerRef.current) clearTimeout(pinToastTimerRef.current);
+    pinToastTimerRef.current = setTimeout(function () {
+      pinToastTimerRef.current = null;
+      setPinToast('');
+    }, 2200);
+    if (pinFocusTimerRef.current) clearTimeout(pinFocusTimerRef.current);
+    pinFocusTimerRef.current = setTimeout(function () {
+      pinFocusTimerRef.current = null;
+      const listEl = catListRef.current;
+      if (!listEl) return;
+      const rows = listEl.querySelectorAll('[data-cat-group]');
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i].getAttribute('data-cat-group') === groupName) {
+          try { rows[i].focus(); } catch (e) { /* ignore */ }
+          break;
+        }
+      }
+    }, 30);
+  }, []);
+
   useEffect(function () {
     return function () {
       if (groupBufferTimerRef.current) clearTimeout(groupBufferTimerRef.current);
       if (chBufferTimerRef.current) clearTimeout(chBufferTimerRef.current);
       if (fsOsdTimerRef.current) clearTimeout(fsOsdTimerRef.current);
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+      if (pinToastTimerRef.current) clearTimeout(pinToastTimerRef.current);
+      if (pinFocusTimerRef.current) clearTimeout(pinFocusTimerRef.current);
     };
   }, []);
 
@@ -1081,7 +1126,7 @@ const LiveTvView = React.memo(function LiveTvView({
   const handleCatListFocusCapture = function (e) {
     const idxStr = e.target && e.target.getAttribute && e.target.getAttribute('data-group-idx');
     if (idxStr !== null && idxStr !== undefined) {
-      if (Number(idxStr) >= visibleGroups.length - 8 && visibleGroups.length < filteredGroups.length) {
+      if (Number(idxStr) >= visibleUnpinnedGroups.length - 8 && visibleUnpinnedGroups.length < unpinnedGroups.length) {
         scheduleMoreGroups();
       }
     }
@@ -1270,28 +1315,56 @@ const LiveTvView = React.memo(function LiveTvView({
                 </span>
                 <span className="smarters-cat-count">{liveFavorites.length}</span>
               </button>
-
-              <div className="smarters-cat-divider" />
             </>
           )}
 
-          {visibleGroups.map(function (grp, idx) {
+          {/* Pinned Live TV Categories right under All Content & Favorites */}
+          {pinnedGroups.map(function (grp) {
             return (
-              <button
+              <PinnedCategoryRow
+                key={'pin_' + grp}
+                group={grp}
+                countText={(groupCounts[grp] || 0).toLocaleString()}
+                isActive={selectedMenu === grp}
+                isPinned={true}
+                onSelect={handleSelectMenu}
+                onTogglePin={handleTogglePinCategory}
+              />
+            );
+          })}
+
+          {(!catQuery || pinnedGroups.length > 0) && (
+            <div className="smarters-cat-divider" />
+          )}
+
+          {visibleUnpinnedGroups.map(function (grp, idx) {
+            return (
+              <PinnedCategoryRow
                 key={grp}
-                type="button"
-                data-focusable="true"
-                data-group-idx={idx}
-                className={'smarters-cat-row' + (selectedMenu === grp ? ' active' : '')}
-                onClick={function () { handleSelectMenu(grp); }}
-              >
-                <span className="smarters-cat-label" dir="auto">{grp}</span>
-                <span className="smarters-cat-count">{groupCounts[grp] || 0}</span>
-              </button>
+                group={grp}
+                countText={(groupCounts[grp] || 0).toLocaleString()}
+                isActive={selectedMenu === grp}
+                isPinned={false}
+                dataGroupIdx={idx}
+                onSelect={handleSelectMenu}
+                onTogglePin={handleTogglePinCategory}
+              />
             );
           })}
         </div>
+
+        <div className="smarters-cat-hint">
+          <AppIcon name="pin" size={14} color="#facc15" style={{ marginRight: 6 }} />
+          <span>Hold OK on category to pin / unpin</span>
+        </div>
       </aside>
+
+      {pinToast && (
+        <div className="cat-pin-toast" role="status" aria-live="polite">
+          <AppIcon name="pin" size={16} color="#facc15" style={{ marginRight: 8 }} />
+          <span>{pinToast}</span>
+        </div>
+      )}
 
       {/* COLUMN 2: Single-Column Channel List (1 Channel per Row) */}
       <section className="live-channels-pane" aria-label="Live TV Channels">

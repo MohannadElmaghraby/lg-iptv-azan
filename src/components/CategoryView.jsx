@@ -3,6 +3,7 @@ import MediaCard from './MediaCard.jsx';
 import TvKeyboard from './TvKeyboard.jsx';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
+import PinnedCategoryRow from './PinnedCategoryRow.jsx';
 import {
   normalizeSearchText,
   prepareSearchIndex,
@@ -16,6 +17,11 @@ import {
 } from '../utils/watchProgress.js';
 import { formatCountdown, getNextPrayerInfo } from '../utils/azan.js';
 import { readStorage, writeStorage } from '../utils/storage.js';
+import {
+  loadPinnedCategories,
+  togglePinnedCategory,
+  partitionPinnedGroups,
+} from '../utils/pinnedCategories.js';
 
 const INITIAL_ITEMS = 40;
 const ITEMS_BATCH = 25;
@@ -92,8 +98,14 @@ const CategoryView = React.memo(function CategoryView({
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showKeyboard, setShowKeyboard] = useState(false);
+  const [pinnedCategories, setPinnedCategories] = useState(function () {
+    return loadPinnedCategories(categoryType);
+  });
+  const [pinToast, setPinToast] = useState('');
   const itemBufferTimerRef = useRef(null);
   const groupBufferTimerRef = useRef(null);
+  const pinToastTimerRef = useRef(null);
+  const pinFocusTimerRef = useRef(null);
 
   const isPreparing = readyCategory !== categoryType;
 
@@ -162,6 +174,7 @@ const CategoryView = React.memo(function CategoryView({
     setCatQuery('');
     setCatSearchEditing(false);
     setVisibleGroupCount(INITIAL_GROUPS);
+    setPinnedCategories(loadPinnedCategories(categoryType));
     setSearchOpen(false);
     setQuery('');
     setDebouncedQuery('');
@@ -269,10 +282,14 @@ const CategoryView = React.memo(function CategoryView({
     });
   }, [groups, catQuery]);
 
-  const visibleGroups = useMemo(function () {
-    if (filteredGroups.length <= visibleGroupCount) return filteredGroups;
-    return filteredGroups.slice(0, visibleGroupCount);
-  }, [filteredGroups, visibleGroupCount]);
+  const { pinnedGroups, unpinnedGroups } = useMemo(function () {
+    return partitionPinnedGroups(filteredGroups, pinnedCategories);
+  }, [filteredGroups, pinnedCategories]);
+
+  const visibleUnpinnedGroups = useMemo(function () {
+    if (unpinnedGroups.length <= visibleGroupCount) return unpinnedGroups;
+    return unpinnedGroups.slice(0, visibleGroupCount);
+  }, [unpinnedGroups, visibleGroupCount]);
 
   // Sort full catalog once per categoryType + sortMode (deferred past initial spinner frame)
   const sortedAllItems = useMemo(function () {
@@ -424,16 +441,46 @@ const CategoryView = React.memo(function CategoryView({
     groupBufferTimerRef.current = setTimeout(function () {
       groupBufferTimerRef.current = null;
       setVisibleGroupCount(function (prev) {
-        if (prev >= filteredGroups.length) return prev;
-        return Math.min(filteredGroups.length, prev + GROUPS_BATCH);
+        if (prev >= unpinnedGroups.length) return prev;
+        return Math.min(unpinnedGroups.length, prev + GROUPS_BATCH);
       });
     }, 65);
-  }, [filteredGroups.length]);
+  }, [unpinnedGroups.length]);
+
+  const pinnedCategoriesRef = useRef(pinnedCategories);
+  pinnedCategoriesRef.current = pinnedCategories;
+
+  const handleTogglePinCategory = useCallback(function (groupName) {
+    if (!groupName) return;
+    const res = togglePinnedCategory(pinnedCategoriesRef.current, groupName, categoryType);
+    setPinnedCategories(res.list);
+    setPinToast(res.pinned ? ('Pinned "' + groupName + '" to top') : ('Unpinned "' + groupName + '"'));
+    if (pinToastTimerRef.current) clearTimeout(pinToastTimerRef.current);
+    pinToastTimerRef.current = setTimeout(function () {
+      pinToastTimerRef.current = null;
+      setPinToast('');
+    }, 2200);
+    if (pinFocusTimerRef.current) clearTimeout(pinFocusTimerRef.current);
+    pinFocusTimerRef.current = setTimeout(function () {
+      pinFocusTimerRef.current = null;
+      const listEl = catListRef.current;
+      if (!listEl) return;
+      const rows = listEl.querySelectorAll('[data-cat-group]');
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i].getAttribute('data-cat-group') === groupName) {
+          try { rows[i].focus(); } catch (e) { /* ignore */ }
+          break;
+        }
+      }
+    }, 30);
+  }, [categoryType]);
 
   useEffect(function () {
     return function () {
       if (itemBufferTimerRef.current) clearTimeout(itemBufferTimerRef.current);
       if (groupBufferTimerRef.current) clearTimeout(groupBufferTimerRef.current);
+      if (pinToastTimerRef.current) clearTimeout(pinToastTimerRef.current);
+      if (pinFocusTimerRef.current) clearTimeout(pinFocusTimerRef.current);
     };
   }, []);
 
@@ -631,6 +678,21 @@ const CategoryView = React.memo(function CategoryView({
               <span className="smarters-cat-count">{categoryFavorites.length}</span>
             </button>
 
+            {/* Pinned Categories right under All Content, Continue Watching & Favorites */}
+            {pinnedGroups.map(function (grp) {
+              return (
+                <PinnedCategoryRow
+                  key={'pin_' + grp}
+                  group={grp}
+                  countText={(groupCounts[grp] || 0).toLocaleString()}
+                  isActive={selectedMenu === grp}
+                  isPinned={true}
+                  onSelect={handleSelectMenu}
+                  onTogglePin={handleTogglePinCategory}
+                />
+              );
+            })}
+
             <button
               type="button"
               data-focusable="true"
@@ -643,25 +705,22 @@ const CategoryView = React.memo(function CategoryView({
               <span className="smarters-cat-count">{recentlyAddedCount}</span>
             </button>
 
-            {visibleGroups.map(function (grp, grpIdx) {
+            {visibleUnpinnedGroups.map(function (grp, grpIdx) {
               return (
-                <button
+                <PinnedCategoryRow
                   key={grp}
-                  type="button"
-                  data-focusable="true"
-                  className={'smarters-cat-row' + (selectedMenu === grp ? ' active' : '')}
-                  onClick={function () { handleSelectMenu(grp); }}
-                  onFocus={function () {
-                    if (grpIdx >= visibleGroups.length - 8 && visibleGroups.length < filteredGroups.length) {
+                  group={grp}
+                  countText={(groupCounts[grp] || 0).toLocaleString()}
+                  isActive={selectedMenu === grp}
+                  isPinned={false}
+                  onSelect={handleSelectMenu}
+                  onTogglePin={handleTogglePinCategory}
+                  onFocusRow={function () {
+                    if (grpIdx >= visibleUnpinnedGroups.length - 8 && visibleUnpinnedGroups.length < unpinnedGroups.length) {
                       scheduleLoadMoreGroups();
                     }
                   }}
-                >
-                  <span className="smarters-cat-label">
-                    <span className="smarters-cat-text" dir="auto">{grp}</span>
-                  </span>
-                  <span className="smarters-cat-count">{(groupCounts[grp] || 0).toLocaleString()}</span>
-                </button>
+                />
               );
             })}
 
@@ -671,7 +730,19 @@ const CategoryView = React.memo(function CategoryView({
               </div>
             )}
           </div>
+
+          <div className="smarters-cat-hint">
+            <AppIcon name="pin" size={14} color="#facc15" style={{ marginRight: 6 }} />
+            <span>Hold OK on category to pin / unpin</span>
+          </div>
         </aside>
+      )}
+
+      {pinToast && (
+        <div className="cat-pin-toast" role="status" aria-live="polite">
+          <AppIcon name="pin" size={16} color="#facc15" style={{ marginRight: 8 }} />
+          <span>{pinToast}</span>
+        </div>
       )}
 
       {/* Right Main Area: Slim Smarters Pro Header + Tall Poster Wall */}

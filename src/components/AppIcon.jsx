@@ -250,6 +250,16 @@ export default function AppIcon({ name, size = 24, color, style }) {
         </svg>
       );
 
+    case 'pin':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <path
+            d="M14.5 3 L21 9.5 L19.2 11.3 L17.6 10.6 L13.8 14.4 L14.4 17.8 L12.6 19.6 L8.8 15.8 L4 20.6 L3.4 20 L8.2 15.2 L4.4 11.4 L6.2 9.6 L9.6 10.2 L13.4 6.4 L12.7 4.8 Z"
+            fill={color || '#facc15'}
+          />
+        </svg>
+      );
+
     default:
       return null;
   }
