@@ -10,8 +10,11 @@ import {
   RETRY_BACKOFF_MS,
   MAX_BG_HLS_RECOVERIES,
   buildResilientHlsConfig,
+  isWebOsTv,
   shouldPreferNativeLive,
   planStreamAttempt,
+  attachNativeSource,
+  detachVideoSource,
   getBufferedAheadSeconds,
   getBufferedEndPercent,
   canSoftRecoverHlsInBackground,
@@ -344,6 +347,7 @@ export default function VideoPlayer({
     let bgHlsTimer = null;
     let stableTimer = null;
     let exhausted = false;
+    let isDetaching = false;
     let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
     let hasLoadedManifest = false;
@@ -371,6 +375,7 @@ export default function VideoPlayer({
     const url = item.url;
     const rawUrl = item.rawUrl || url;
     const isLikelyMp4 = /\.(mp4|mkv|webm|mov|m4v)(\?.*)?$/i.test(url);
+    const isWebOs = isWebOsTv();
     const preferNativeLive = item.type === 'live' && shouldPreferNativeLive(video);
 
     const clearRetryTimers = function () {
@@ -409,18 +414,26 @@ export default function VideoPlayer({
       }
     };
 
+    const onNativeError = function () {
+      if (cancelled || isDetaching || hlsRef.current) return;
+      const err = video.error;
+      if (err && err.code === 1) return;
+      const hasActiveSource = Boolean(video.getAttribute('src') || (video.querySelector && video.querySelector('source')));
+      if (!hasActiveSource) return;
+      scheduleRetry('error');
+    };
+
     const startNativePlayback = function (fallbackUrl) {
       setUsingNativeFallback(true);
       destroyHls();
       const nextSrc = fallbackUrl || url;
-      try {
-        video.pause();
-      } catch (e) { /* ignore */ }
-      video.src = nextSrc;
-      try {
-        video.load();
-      } catch (e) { /* ignore */ }
-      video.play().catch(function () {});
+      isDetaching = true;
+      detachVideoSource(video);
+      isDetaching = false;
+      attachNativeSource(video, nextSrc, {
+        useSourceTag: isWebOs && item.type === 'live',
+        onSourceError: onNativeError,
+      });
     };
 
     const startHlsPlayback = function (targetUrl) {
@@ -429,14 +442,11 @@ export default function VideoPlayer({
       bgHlsRecoveries = 0;
       hlsMediaRetried = false;
       hasLoadedManifest = false;
+      isDetaching = true;
+      detachVideoSource(video);
+      isDetaching = false;
       const hls = new Hls(buildResilientHlsConfig(item.type === 'live'));
       hlsRef.current = hls;
-      if (video.getAttribute('src')) {
-        try {
-          video.pause();
-          video.removeAttribute('src');
-        } catch (e) { /* ignore */ }
-      }
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
 
@@ -708,13 +718,6 @@ export default function VideoPlayer({
         scheduleRetry('disconnect');
       }
     };
-    const onError = function () {
-      if (cancelled) return;
-      if (!hlsRef.current && video.getAttribute('src')) {
-        scheduleRetry('error');
-      }
-    };
-
     video.addEventListener('loadedmetadata', onLoadedMeta);
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('progress', updateBufferedBar);
@@ -725,13 +728,14 @@ export default function VideoPlayer({
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('playing', onPlaying);
     video.addEventListener('ended', onEnded);
-    video.addEventListener('error', onError);
+    video.addEventListener('error', onNativeError);
     if (video.textTracks && video.textTracks.addEventListener) {
       video.textTracks.addEventListener('addtrack', refreshTracks);
     }
 
     return function () {
       cancelled = true;
+      isDetaching = true;
       watchdog.stop();
       clearRetryTimers();
       if (onSaveProgress && item.type !== 'live') {
@@ -764,14 +768,12 @@ export default function VideoPlayer({
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('ended', onEnded);
-      video.removeEventListener('error', onError);
+      video.removeEventListener('error', onNativeError);
       if (video.textTracks && video.textTracks.removeEventListener) {
         video.textTracks.removeEventListener('addtrack', refreshTracks);
       }
       destroyHls();
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
+      detachVideoSource(video);
     };
   }, [item, startSeconds, manualRetryCount, refreshTracks]);
 
@@ -1216,7 +1218,6 @@ export default function VideoPlayer({
           ref={videoRef}
           className="player-video-el"
           preload="auto"
-          autoPlay
           style={aspectMode.style}
           playsInline
         />

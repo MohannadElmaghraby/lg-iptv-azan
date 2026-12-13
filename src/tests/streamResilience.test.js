@@ -1,9 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import Hls from 'hls.js';
+import hlsPkg from 'hls.js/package.json';
 import {
   buildResilientHlsConfig,
   isWebOsTv,
   shouldPreferNativeLive,
+  getNativeStreamMime,
   planStreamAttempt,
   getBufferedAheadSeconds,
   getBufferedEndPercent,
@@ -21,7 +23,11 @@ function makeTimeRanges(pairs) {
 }
 
 describe('Stream Buffer Resilience & Background Recovery', () => {
-  it('builds valid hls.js configs with fast Live TV start and deep mid-stream resilience', () => {
+  it('pins hls.js to stable 1.5.x (avoids hls.js@1.7.x LG webOS MediaSource bug #8014)', () => {
+    expect(hlsPkg.version).toMatch(/^1\.5\./);
+  });
+
+  it('builds valid hls.js configs with fast Live TV start, 30MB cap, and enableWorker=false on LG webOS', () => {
     const liveCfg = buildResilientHlsConfig(true);
     const vodCfg = buildResilientHlsConfig(false);
 
@@ -30,16 +36,16 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
       expect(Object.prototype.hasOwnProperty.call(Hls.DefaultConfig, key)).toBe(true);
     }
 
+    expect(liveCfg.enableWorker).toBe(true); // desktop Chromium
     expect(liveCfg.lowLatencyMode).toBe(false);
     expect(liveCfg.startFragPrefetch).toBe(true);
+    expect(liveCfg.maxBufferSize).toBe(30 * 1000 * 1000);
     expect(liveCfg.maxBufferLength).toBe(24);
     expect(liveCfg.backBufferLength).toBe(15);
     expect(liveCfg.liveSyncDurationCount).toBe(2);
-    // Initial manifest keeps reliable IPTV timeouts (10s TTFB, 2 retries) without stalling forever
     expect(liveCfg.manifestLoadPolicy.default.maxTimeToFirstByteMs).toBe(10000);
     expect(liveCfg.manifestLoadPolicy.default.errorRetry.maxNumRetry).toBe(2);
     expect(liveCfg.manifestLoadPolicy.default.timeoutRetry.maxNumRetry).toBe(2);
-    // Mid-stream fragments/playlists keep generous silent background retries
     expect(liveCfg.fragLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(8);
     expect(liveCfg.playlistLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(6);
 
@@ -47,24 +53,38 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     expect(vodCfg.maxBufferLength).toBe(45);
     expect(vodCfg.maxMaxBufferLength).toBe(90);
     expect(vodCfg.backBufferLength).toBe(15);
+
+    // On LG webOS, Blob Web Workers in file:// apps must be disabled (lennylxx/webos-iptv-player)
+    window.webOS = { platformBack: () => {} };
+    try {
+      expect(buildResilientHlsConfig(true).enableWorker).toBe(false);
+    } finally {
+      delete window.webOS;
+    }
   });
 
-  it('uses hls.js first on LG webOS 4.0 and native HLS only on non-webOS native-HLS browsers', () => {
-    // Plain jsdom / desktop Chrome without native HLS -> false (uses hls.js)
+  it('maps stream URLs to explicit LG webOS uMediaServer MIME types', () => {
+    expect(getNativeStreamMime('http://srv/live/u/p/55.m3u8')).toBe('application/vnd.apple.mpegurl');
+    expect(getNativeStreamMime('http://srv/live/u/p/55.m3u8?token=abc')).toBe('application/vnd.apple.mpegurl');
+    expect(getNativeStreamMime('http://srv/live/u/p/55.ts')).toBe('video/mp2t');
+    expect(getNativeStreamMime('http://srv/movie/10.mp4')).toBe('video/mp4');
+    expect(getNativeStreamMime('http://srv/movie/10.mkv')).toBe('video/x-matroska');
+    expect(getNativeStreamMime('http://srv/live/u/p/55')).toBe('');
+  });
+
+  it('prefers native hardware <source type> on LG webOS and native-HLS browsers', () => {
     const noNativeVideo = { canPlayType: () => '' };
     expect(isWebOsTv()).toBe(false);
     expect(shouldPreferNativeLive(noNativeVideo)).toBe(false);
 
-    // Non-webOS native HLS capable <video> (Safari / iOS) -> true
     const nativeHlsVideo = { canPlayType: (t) => (t === 'application/vnd.apple.mpegurl' ? 'maybe' : '') };
     expect(shouldPreferNativeLive(nativeHlsVideo)).toBe(true);
 
-    // LG webOS TV MUST return false so hls.js (MSE) runs first (plain <video src="...ts|.m3u8"> fails on webOS 4.0)
+    // LG webOS TV -> true (mounts explicit <source type="application/vnd.apple.mpegurl"> / "video/mp2t")
     window.webOS = { platformBack: () => {} };
     try {
       expect(isWebOsTv()).toBe(true);
-      expect(shouldPreferNativeLive(noNativeVideo)).toBe(false);
-      expect(shouldPreferNativeLive(nativeHlsVideo)).toBe(false);
+      expect(shouldPreferNativeLive(noNativeVideo)).toBe(true);
     } finally {
       delete window.webOS;
     }
@@ -86,7 +106,6 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     expect(getBufferedEndPercent(video, 0)).toBe(0);
     expect(getBufferedEndPercent(video, Infinity)).toBe(0);
 
-    // Clamps to 100% max
     expect(getBufferedEndPercent({ currentTime: 90, buffered: makeTimeRanges([[0, 120]]) }, 100)).toBe(100);
   });
 
@@ -97,7 +116,7 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     expect(canSoftRecoverHlsInBackground(15, MAX_BG_HLS_RECOVERIES)).toBe(false);
   });
 
-  it('stall watchdog detects initial hangs and midstream stalls without false positives when paused or buffered', () => {
+  it('stall watchdog catches real hangs while never killing working webOS native live streams with cur===0', () => {
     const onStall = vi.fn();
     let blocked = false;
     const video = {
@@ -125,40 +144,41 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     expect(onStall).toHaveBeenCalledTimes(1);
     expect(onStall).toHaveBeenLastCalledWith({ kind: 'initial', currentTime: 0, bufferedAhead: 0 });
 
-    // 2. Playback starts & advances normally -> never fires
+    // 2. Native LG webOS Live TS stream playing (readyState=4, currentTime stays 0, buffered empty) -> NEVER falsely kills!
     video.readyState = 4;
+    video.currentTime = 0;
+    video.buffered = makeTimeRanges([]);
+    wd.markPlaying();
+    for (let i = 0; i < 6; i += 1) wd.tick();
+    expect(onStall).toHaveBeenCalledTimes(1);
+
+    // 3. Normal advancing playback -> never fires
     video.currentTime = 10;
     video.buffered = makeTimeRanges([[0, 25]]);
-    wd.markPlaying();
     for (let t = 11; t <= 16; t += 1) {
       video.currentTime = t;
       wd.tick();
     }
     expect(onStall).toHaveBeenCalledTimes(1);
 
-    // 3. Intentionally paused -> never fires even after many ticks
+    // 4. Intentionally paused -> never fires
     video.paused = true;
     video.buffered = makeTimeRanges([[0, 16]]);
     for (let i = 0; i < 6; i += 1) wd.tick();
     expect(onStall).toHaveBeenCalledTimes(1);
 
-    // 4. Playing with healthy buffer ahead (>= 1.5s) -> never fires
+    // 5. Blocked (Azan pause or retry pending) -> never fires
     video.paused = false;
-    video.buffered = makeTimeRanges([[0, 22]]);
-    for (let i = 0; i < 5; i += 1) wd.tick();
-    expect(onStall).toHaveBeenCalledTimes(1);
-
-    // 5. Blocked (e.g. Azan pause or retry already pending) -> never fires
     blocked = true;
     video.buffered = makeTimeRanges([[0, 16.2]]);
     for (let i = 0; i < 5; i += 1) wd.tick();
     expect(onStall).toHaveBeenCalledTimes(1);
     blocked = false;
 
-    // 6. Mid-stream silent hang (not paused, time stuck at 16s, buffer dry < 1.5s) -> fires after 2 ticks (2000ms)
-    wd.tick(); // 1000ms stuck
+    // 6. Real mid-stream silent hang (time stuck at 16s, buffer dry < 1.5s) -> fires after 2 ticks
+    wd.tick();
     expect(onStall).toHaveBeenCalledTimes(1);
-    wd.tick(); // 2000ms stuck -> fires!
+    wd.tick();
     expect(onStall).toHaveBeenCalledTimes(2);
     expect(onStall).toHaveBeenLastCalledWith({ kind: 'midstream', currentTime: 16, bufferedAhead: expect.any(Number) });
 
@@ -170,31 +190,12 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     wd.stop();
   });
 
-  it('plans Live TV attempts with hls.js first on LG webOS 4.0 and never starves HLS retries', () => {
+  it('plans Live TV attempts cleanly for LG webOS (Native HLS -> Native TS -> hls.js) and Desktop (hls.js first)', () => {
     const url = 'http://provider.local/live/u/p/55.m3u8';
     const rawUrl = 'http://provider.local/live/u/p/55.ts';
 
-    // Simulate LG webOS 4.0 (preferNative must be false)
-    const plans = [0, 1, 2, 3, 4].map((attemptNum) =>
-      planStreamAttempt({
-        attemptNum,
-        url,
-        rawUrl,
-        isLikelyMp4: false,
-        hlsSupported: true,
-        preferNative: false,
-      })
-    );
-
-    // Attempt 0, 2, 4 MUST use hls.js with primary .m3u8; Attempt 1 uses rawUrl fallback; Attempt 3 uses primary native
-    expect(plans[0]).toEqual({ mode: 'hls', targetUrl: url });
-    expect(plans[1]).toEqual({ mode: 'native', targetUrl: rawUrl });
-    expect(plans[2]).toEqual({ mode: 'hls', targetUrl: url });
-    expect(plans[3]).toEqual({ mode: 'native', targetUrl: url });
-    expect(plans[4]).toEqual({ mode: 'hls', targetUrl: url });
-
-    // Non-webOS Safari (preferNative=true): starts native .m3u8, falls back to rawUrl, then still tries hls.js on 2 & 4
-    const safariPlans = [0, 1, 2, 3, 4].map((attemptNum) =>
+    // LG webOS 4.0 (preferNative=true): Native HLS -> Native TS -> hls.js -> Native HLS -> hls.js
+    const webOsPlans = [0, 1, 2, 3, 4].map((attemptNum) =>
       planStreamAttempt({
         attemptNum,
         url,
@@ -204,21 +205,40 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
         preferNative: true,
       })
     );
-    expect(safariPlans[0]).toEqual({ mode: 'native', targetUrl: url });
-    expect(safariPlans[1]).toEqual({ mode: 'native', targetUrl: rawUrl });
-    expect(safariPlans[2]).toEqual({ mode: 'hls', targetUrl: url });
-    expect(safariPlans[4]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(webOsPlans[0]).toEqual({ mode: 'native', targetUrl: url });
+    expect(webOsPlans[1]).toEqual({ mode: 'native', targetUrl: rawUrl });
+    expect(webOsPlans[2]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(webOsPlans[3]).toEqual({ mode: 'native', targetUrl: url });
+    expect(webOsPlans[4]).toEqual({ mode: 'hls', targetUrl: url });
 
-    // MP4 VOD: always native, alternating url/rawUrl
+    // Desktop Chromium (preferNative=false): hls.js on 0, 2, 4; native on 1, 3
+    const desktopPlans = [0, 1, 2, 3, 4].map((attemptNum) =>
+      planStreamAttempt({
+        attemptNum,
+        url,
+        rawUrl,
+        isLikelyMp4: false,
+        hlsSupported: true,
+        preferNative: false,
+      })
+    );
+    expect(desktopPlans[0]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(desktopPlans[1]).toEqual({ mode: 'native', targetUrl: rawUrl });
+    expect(desktopPlans[2]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(desktopPlans[3]).toEqual({ mode: 'native', targetUrl: url });
+    expect(desktopPlans[4]).toEqual({ mode: 'hls', targetUrl: url });
+
+    // MP4 VOD: always native
     const vod0 = planStreamAttempt({
       attemptNum: 0,
       url: 'http://provider.local/movie/1.mp4',
       rawUrl: 'http://provider.local/movie/1.mp4',
       isLikelyMp4: true,
       hlsSupported: true,
-      preferNative: false,
+      preferNative: true,
     });
     expect(vod0).toEqual({ mode: 'native', targetUrl: 'http://provider.local/movie/1.mp4' });
   });
 });
+
 

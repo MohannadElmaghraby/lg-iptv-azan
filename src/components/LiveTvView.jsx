@@ -17,8 +17,11 @@ import {
   RETRY_BACKOFF_MS,
   MAX_BG_HLS_RECOVERIES,
   buildResilientHlsConfig,
+  isWebOsTv,
   shouldPreferNativeLive,
   planStreamAttempt,
+  attachNativeSource,
+  detachVideoSource,
   getBufferedAheadSeconds,
   canSoftRecoverHlsInBackground,
   createStallWatchdog,
@@ -615,10 +618,12 @@ const LiveTvView = React.memo(function LiveTvView({
     let bgHlsTimer = null;
     let stableTimer = null;
     let exhausted = false;
+    let isDetaching = false;
     let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
     let hasLoadedManifest = false;
     let triedFastNative = false;
+    let lastErrorDetail = '';
 
     setStreamError('');
     setRetryStatus('');
@@ -632,6 +637,7 @@ const LiveTvView = React.memo(function LiveTvView({
     const url = activeChannel.url;
     const rawUrl = activeChannel.rawUrl || url;
     const isLikelyMp4 = /\.(mp4|mkv|webm|mov|m4v)(\?.*)?$/i.test(url);
+    const isWebOs = isWebOsTv();
     const preferNative = shouldPreferNativeLive(video);
 
     const clearRetryTimers = function () {
@@ -678,18 +684,28 @@ const LiveTvView = React.memo(function LiveTvView({
       }
     };
 
+    const onNativeError = function () {
+      if (cancelled || isDetaching || hlsRef.current) return;
+      const err = video.error;
+      // Ignore MEDIA_ERR_ABORTED (1) triggered during channel switches / reloads
+      if (err && err.code === 1) return;
+      const hasActiveSource = Boolean(video.getAttribute('src') || (video.querySelector && video.querySelector('source')));
+      if (!hasActiveSource) return;
+      lastErrorDetail = err ? ('Native MediaError ' + err.code) : 'Native source load error';
+      scheduleRetry();
+    };
+
     const startNative = function (targetUrl) {
       setUsingNativeFallback(true);
       destroyHls();
       const nextSrc = targetUrl || url;
-      try {
-        video.pause();
-      } catch (e) { /* ignore */ }
-      video.src = nextSrc;
-      try {
-        video.load();
-      } catch (e) { /* ignore */ }
-      video.play().catch(function () {});
+      isDetaching = true;
+      detachVideoSource(video);
+      isDetaching = false;
+      attachNativeSource(video, nextSrc, {
+        useSourceTag: isWebOs,
+        onSourceError: onNativeError,
+      });
     };
 
     const startHls = function (targetUrl) {
@@ -698,14 +714,11 @@ const LiveTvView = React.memo(function LiveTvView({
       bgHlsRecoveries = 0;
       hlsMediaRetried = false;
       hasLoadedManifest = false;
+      isDetaching = true;
+      detachVideoSource(video);
+      isDetaching = false;
       const hls = new Hls(buildResilientHlsConfig(true));
       hlsRef.current = hls;
-      if (video.getAttribute('src')) {
-        try {
-          video.pause();
-          video.removeAttribute('src');
-        } catch (e) { /* ignore */ }
-      }
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
 
@@ -731,6 +744,8 @@ const LiveTvView = React.memo(function LiveTvView({
 
       hls.on(Hls.Events.ERROR, function (_ev, data) {
         if (cancelled || !data || !data.fatal) return;
+        const codePart = data.response && typeof data.response.code === 'number' ? (' HTTP ' + data.response.code) : '';
+        lastErrorDetail = 'HLS ' + (data.details || data.type || 'error') + codePart;
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaRetried) {
           hlsMediaRetried = true;
           hls.recoverMediaError();
@@ -798,7 +813,10 @@ const LiveTvView = React.memo(function LiveTvView({
         exhausted = true;
         setIsBuffering(false);
         setRetryStatus('');
-        setStreamError('Unable to play this channel after ' + MAX_AUTO_RETRIES + ' reconnect attempts.');
+        setStreamError(
+          'Unable to play this channel after ' + MAX_AUTO_RETRIES + ' reconnect attempts.' +
+          (lastErrorDetail ? (' (' + lastErrorDetail + ')') : '')
+        );
         return;
       }
       retryCount += 1;
@@ -819,8 +837,9 @@ const LiveTvView = React.memo(function LiveTvView({
       isBlocked: function () {
         return cancelled || exhausted || Boolean(retryTimer) || Boolean(bgHlsTimer) || Boolean(externalPauseReasonRef.current);
       },
-      onStallDetected: function () {
+      onStallDetected: function (info) {
         if (cancelled) return;
+        lastErrorDetail = 'Stream stalled (' + (info && info.kind ? info.kind : 'timeout') + ')';
         if (hlsRef.current && bgHlsRecoveries < 2) {
           bgHlsRecoveries += 1;
           try { hlsRef.current.startLoad(); } catch (e) { /* ignore */ }
@@ -855,11 +874,8 @@ const LiveTvView = React.memo(function LiveTvView({
       }, 5000);
     };
     const onEnded = function () {
-      if (!cancelled) scheduleRetry();
-    };
-    const onError = function () {
-      if (cancelled) return;
-      if (!hlsRef.current && video.getAttribute('src')) {
+      if (!cancelled) {
+        lastErrorDetail = 'Stream ended unexpectedly';
         scheduleRetry();
       }
     };
@@ -869,10 +885,11 @@ const LiveTvView = React.memo(function LiveTvView({
     video.addEventListener('canplay', onFirstFrame);
     video.addEventListener('playing', onPlaying);
     video.addEventListener('ended', onEnded);
-    video.addEventListener('error', onError);
+    video.addEventListener('error', onNativeError);
 
     return function () {
       cancelled = true;
+      isDetaching = true;
       watchdog.stop();
       clearRetryTimers();
       video.removeEventListener('waiting', onWaiting);
@@ -880,10 +897,9 @@ const LiveTvView = React.memo(function LiveTvView({
       video.removeEventListener('canplay', onFirstFrame);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('ended', onEnded);
-      video.removeEventListener('error', onError);
+      video.removeEventListener('error', onNativeError);
       destroyHls();
-      // Pause cleanly without destroying the LG webOS hardware decoder pipeline between channel zaps
-      try { video.pause(); } catch (e) { /* ignore */ }
+      detachVideoSource(video);
     };
   }, [activeChannel, manualRetryCount]);
 
@@ -1475,7 +1491,6 @@ const LiveTvView = React.memo(function LiveTvView({
                 width={isFullScreen ? 1920 : previewRect.width}
                 height={isFullScreen ? 1080 : previewRect.height}
                 preload="auto"
-                autoPlay
                 style={Object.assign({}, aspectMode.style, { backgroundColor: 'transparent' })}
                 playsInline
               />

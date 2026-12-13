@@ -7,7 +7,7 @@
  */
 
 export const MAX_AUTO_RETRIES = 4;
-export const RETRY_BACKOFF_MS = [600, 1500, 3000, 4500];
+export const RETRY_BACKOFF_MS = [400, 900, 1800, 3200];
 export const MAX_BG_HLS_RECOVERIES = 4;
 export const BG_HLS_MIN_BUFFER_SEC = 2;
 export const STALL_MID_PLAYBACK_MS = 8000;
@@ -24,12 +24,89 @@ export function isWebOsTv() {
 }
 
 /**
- * Returns true only on platforms with true native HLS support where MSE hls.js should not be used first
- * (e.g. Safari/iOS). On LG webOS 4.0 (Chromium 53), plain <video src="...ts|.m3u8"> fails on many Xtream
- * servers without MIME/Luna options, so hls.js (MSE) must always run first when supported.
+ * Maps IPTV stream URLs to explicit MIME types required by LG webOS uMediaServer
+ * (per LG webOS mediaOption docs & lennylxx/webos-iptv-player).
+ * Without an explicit `<source type="...">`, Xtream servers sending `application/octet-stream`
+ * or no Content-Type fail to activate LG's native hardware HLS / MPEG-TS pipeline!
+ */
+export function getNativeStreamMime(url) {
+  if (!url) return '';
+  const clean = String(url).split(/[?#]/)[0].toLowerCase();
+  if (/\.m3u8$/.test(clean)) return 'application/vnd.apple.mpegurl';
+  if (/\.ts$/.test(clean)) return 'video/mp2t';
+  if (/\.(mp4|m4v)$/.test(clean)) return 'video/mp4';
+  if (/\.mkv$/.test(clean)) return 'video/x-matroska';
+  if (/\.webm$/.test(clean)) return 'video/webm';
+  return '';
+}
+
+/**
+ * Cleanly detaches any previous `src` attribute and `<source>` child elements from a `<video>`
+ * element (required on LG webOS uMediaServer before switching between native and MSE hls.js).
+ */
+export function detachVideoSource(video) {
+  if (!video) return;
+  const hadSrc = Boolean(video.getAttribute('src') || (video.querySelector && video.querySelector('source')));
+  try { video.pause(); } catch (e) { /* ignore */ }
+  if (!hadSrc) return;
+  try {
+    video.removeAttribute('src');
+    while (video.firstChild) {
+      video.removeChild(video.firstChild);
+    }
+    video.load();
+  } catch (e) { /* ignore */ }
+}
+
+/**
+ * Attaches a stream URL to the native `<video>` element.
+ * On LG webOS TVs, mounts an explicit `<source src="..." type="...">` for `.m3u8` / `.ts`
+ * so uMediaServer immediately routes to the TV's hardware HLS / MPEG-TS decoder (~0.5-1s start,
+ * zero CORS, zero JS transmuxing), and binds `onSourceError` because HTML5 `<source>` error
+ * events do NOT bubble to `<video>`.
+ */
+export function attachNativeSource(video, targetUrl, options) {
+  if (!video || !targetUrl) return;
+  const opts = options || {};
+  const mime = opts.mime !== undefined ? opts.mime : getNativeStreamMime(targetUrl);
+  const useSourceTag = Boolean(opts.useSourceTag && (mime === 'application/vnd.apple.mpegurl' || mime === 'video/mp2t'));
+  const onSourceError = typeof opts.onSourceError === 'function' ? opts.onSourceError : null;
+
+  try { video.pause(); } catch (e) { /* ignore */ }
+  try {
+    video.removeAttribute('src');
+    while (video.firstChild) {
+      video.removeChild(video.firstChild);
+    }
+  } catch (e) { /* ignore */ }
+
+  if (useSourceTag && typeof document !== 'undefined') {
+    const source = document.createElement('source');
+    source.src = targetUrl;
+    source.type = mime;
+    if (onSourceError) {
+      source.addEventListener('error', onSourceError);
+    }
+    video.appendChild(source);
+  } else {
+    video.src = targetUrl;
+  }
+
+  try { video.load(); } catch (e) { /* ignore */ }
+  try {
+    const p = video.play();
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  } catch (e) { /* ignore */ }
+}
+
+/**
+ * Returns true on LG webOS TVs (where `<source type="application/vnd.apple.mpegurl">` /
+ * `<source type="video/mp2t">` invokes the TV's native hardware decoder in ~0.5-1s,
+ * matching lennylxx/webos-iptv-player, ZUI-IPTV-Player, and ZenPlay-WebOS) and on
+ * native-HLS browsers like Safari.
  */
 export function shouldPreferNativeLive(video) {
-  if (isWebOsTv()) return false;
+  if (isWebOsTv()) return true;
   if (video && typeof video.canPlayType === 'function') {
     try {
       const hlsSupport = video.canPlayType('application/vnd.apple.mpegurl');
@@ -41,12 +118,14 @@ export function shouldPreferNativeLive(video) {
 
 /**
  * Pure playback engine & URL planner for Live TV / VOD attempts (0..MAX_AUTO_RETRIES).
- * Guarantees on LG webOS 4.0 / Chromium (preferNative=false, hlsSupported=true, non-MP4):
- * - Attempt 0: hls.js (primary .m3u8)
- * - Attempt 1: native fallback (rawUrl .ts if different, else url)
- * - Attempt 2: hls.js retry (primary .m3u8)
- * - Attempt 3: native fallback (primary url)
- * - Attempt 4: hls.js final retry (primary .m3u8)
+ * - On LG webOS 4.0 (preferNative=true):
+ *   Attempt 0: Native Hardware HLS (`<source type="application/vnd.apple.mpegurl">`)
+ *   Attempt 1: Native Hardware MPEG-TS (`<source type="video/mp2t">`) if rawUrl !== url, else hls.js
+ *   Attempt 2: hls.js@1.5.20 (`enableWorker: false`)
+ *   Attempt 3: Native Hardware HLS retry
+ *   Attempt 4: hls.js@1.5.20 final retry
+ * - On Desktop Chromium (preferNative=false, hlsSupported=true):
+ *   Attempt 0, 2, 4: hls.js@1.5.20; Attempt 1: native rawUrl; Attempt 3: native url
  */
 export function planStreamAttempt(opts) {
   const attemptNum = Number(opts && opts.attemptNum) || 0;
@@ -56,16 +135,17 @@ export function planStreamAttempt(opts) {
   const hlsSupported = Boolean(opts && opts.hlsSupported);
   const preferNative = Boolean(opts && opts.preferNative);
 
-  if (preferNative) {
+  if (preferNative && !isLikelyMp4) {
     if (attemptNum === 0) return { mode: 'native', targetUrl: url };
-    if (attemptNum === 1 && rawUrl !== url) return { mode: 'native', targetUrl: rawUrl };
-    if (!isLikelyMp4 && hlsSupported && attemptNum % 2 === 0) {
-      return { mode: 'hls', targetUrl: url };
+    if (attemptNum === 1) {
+      if (rawUrl !== url) return { mode: 'native', targetUrl: rawUrl };
+      if (hlsSupported) return { mode: 'hls', targetUrl: url };
+      return { mode: 'native', targetUrl: url };
     }
-    return {
-      mode: 'native',
-      targetUrl: (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url,
-    };
+    if (attemptNum === 2 && hlsSupported) return { mode: 'hls', targetUrl: url };
+    if (attemptNum === 3) return { mode: 'native', targetUrl: url };
+    if (hlsSupported) return { mode: 'hls', targetUrl: url };
+    return { mode: 'native', targetUrl: rawUrl !== url ? rawUrl : url };
   }
 
   if (!isLikelyMp4 && hlsSupported) {
@@ -85,20 +165,20 @@ export function planStreamAttempt(opts) {
 }
 
 /**
- * Returns an hls.js@1.5.x configuration tuned for BOTH fast Live TV startup and mid-stream resilience:
- * - Fast Live TV start: liveSyncDurationCount=2 (instead of 4) + startFragPrefetch=true + 24s Live buffer.
- * - Reliable IPTV manifest loading: 10s TTFB / 18s load timeout with 2 retries so slow Xtream servers
- *   never time out prematurely, while CORS-blocked streams still fail over quickly.
- * - Deep mid-stream resilience: bounded backBufferLength=15s for LG TV RAM, liveSyncOnStallIncrease=1,
- *   and persistent fragLoadPolicy / playlistLoadPolicy retries.
+ * Returns an hls.js@1.5.20 configuration tuned for LG webOS 4.0 & Desktop IPTV:
+ * - Disables Blob Web Worker on LG webOS (`enableWorker: false`) to prevent Chromium 53 file:// worker stalls.
+ * - Caps MSE buffer size at 30 MB and backBufferLength at 15s for LG OLED E8 TV RAM.
+ * - Fast Live TV start: liveSyncDurationCount=2 + startFragPrefetch=true + 24s Live buffer.
+ * - Reliable IPTV timeouts & persistent silent background fragment/playlist retries.
  */
 export function buildResilientHlsConfig(isLive) {
   const live = Boolean(isLive);
   return {
-    enableWorker: true,
+    enableWorker: !isWebOsTv(),
     lowLatencyMode: false,
     startFragPrefetch: true,
     abrEwmaDefaultEstimate: 5000000,
+    maxBufferSize: 30 * 1000 * 1000,
     maxBufferLength: live ? 24 : 45,
     maxMaxBufferLength: live ? 48 : 90,
     backBufferLength: 15,
@@ -106,7 +186,6 @@ export function buildResilientHlsConfig(isLive) {
     nudgeMaxRetry: 6,
     liveSyncDurationCount: 2,
     liveMaxLatencyDurationCount: 10,
-    liveSyncOnStallIncrease: 1,
     manifestLoadPolicy: {
       default: {
         maxTimeToFirstByteMs: 10000,
@@ -287,6 +366,14 @@ export function createStallWatchdog(options) {
     // Playback has started (or has metadata): check whether time is actually advancing
     if (lastObservedTime >= 0 && Math.abs(cur - lastObservedTime) >= 0.05) {
       hasPlayedOnce = true;
+      stalledMs = 0;
+      lastObservedTime = cur;
+      return;
+    }
+
+    // On LG webOS native hardware Live TS streams, currentTime can stay 0 while frames actively
+    // decode on the hardware plane (readyState >= HAVE_FUTURE_DATA). Never falsely kill those streams!
+    if (hasPlayedOnce && !video.paused && readyState >= 3 && cur === 0) {
       stalledMs = 0;
       lastObservedTime = cur;
       return;

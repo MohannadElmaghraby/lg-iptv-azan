@@ -11,7 +11,7 @@ vi.mock('hls.js', () => {
       this.handlers = {};
       this.sourceUrl = '';
       this.media = null;
-      this.attachedWithCleanSrc = false;
+      this.attachedWithCleanVideo = false;
       this.destroyed = false;
       this.startLoadCalls = 0;
       this.recoverMediaCalls = 0;
@@ -38,8 +38,8 @@ vi.mock('hls.js', () => {
 
     attachMedia(video) {
       this.media = video;
-      // Switching from failed native <video src="..."> back to hls.js MUST clear stale src first!
-      this.attachedWithCleanSrc = !video.getAttribute('src');
+      // Switching from failed native <source> / src to hls.js MUST clear both src and <source> children first!
+      this.attachedWithCleanVideo = !video.getAttribute('src') && !video.querySelector('source');
     }
 
     startLoad() {
@@ -98,7 +98,7 @@ const SAMPLE_CHANNELS = [
   },
 ];
 
-describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
+describe('LG webOS 4.0 & Desktop Live TV Playback Integration', () => {
   let container;
   let root;
   let origPlay;
@@ -106,16 +106,16 @@ describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
   let origLoad;
   let origRaf;
   let origCancelRaf;
-  let nativeLoadUrls;
-  let failNativeStreams;
+  let nativeMounts;
+  let nativeFailureMode; // 'none' | 'hls_only' | 'all'
 
   beforeEach(() => {
     vi.useFakeTimers();
     hlsInstances.length = 0;
-    nativeLoadUrls = [];
-    failNativeStreams = true;
+    nativeMounts = [];
+    nativeFailureMode = 'none';
 
-    // Simulate real LG OLED E8 (webOS 4.0 / Chromium 53)
+    // Default: simulate real LG OLED E8 (webOS 4.0 / Chromium 53)
     window.webOS = { platformBack: vi.fn() };
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -131,13 +131,19 @@ describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
     HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
     HTMLMediaElement.prototype.pause = vi.fn();
     HTMLMediaElement.prototype.load = vi.fn(function () {
-      const src = this.getAttribute('src') || '';
-      if (src) {
-        nativeLoadUrls.push(src);
-        // Simulate LG webOS 4.0 rejecting plain <video src="...ts|.m3u8">!
-        if (failNativeStreams && /\.(ts|m3u8)(\?.*)?$/i.test(src)) {
-          this.dispatchEvent(new Event('error'));
-        }
+      const sourceEl = this.querySelector('source');
+      const src = sourceEl ? sourceEl.getAttribute('src') : (this.getAttribute('src') || '');
+      const type = sourceEl ? (sourceEl.getAttribute('type') || '') : '';
+      if (!src) return;
+      nativeMounts.push({ src, type, usedSourceTag: Boolean(sourceEl) });
+
+      if (nativeFailureMode === 'all') {
+        // Real HTML5 fires error on <source> (does not bubble!) when <source> fails
+        if (sourceEl) sourceEl.dispatchEvent(new Event('error'));
+        else this.dispatchEvent(new Event('error'));
+      } else if (nativeFailureMode === 'hls_only' && /\.m3u8(\?.*)?$/i.test(src)) {
+        if (sourceEl) sourceEl.dispatchEvent(new Event('error'));
+        else this.dispatchEvent(new Event('error'));
       }
     });
 
@@ -181,7 +187,6 @@ describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
         />
       );
     });
-    // Advance past LiveTvView's 1-frame + 20ms deferred ready timer
     act(() => {
       vi.advanceTimersByTime(60);
     });
@@ -196,134 +201,123 @@ describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
     });
   }
 
-  it('starts Live TV directly with hls.js on LG webOS 4.0 (never raw .ts first) and clears spinner on first frame', () => {
+  it('on LG webOS 4.0, starts Live TV instantly via native <source type="application/vnd.apple.mpegurl"> (Attempt 0)', () => {
     mountLiveTv();
     clickChannelRow('beIN Sports 1 HD');
 
-    // Attempt 0 MUST boot hls.js with primary .m3u8, NOT raw .ts on native <video>
-    expect(hlsInstances.length).toBe(1);
-    expect(hlsInstances[0].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
-    expect(hlsInstances[0].attachedWithCleanSrc).toBe(true);
-    expect(nativeLoadUrls).toEqual([]);
+    expect(hlsInstances.length).toBe(0);
+    expect(nativeMounts).toEqual([
+      {
+        src: SAMPLE_CHANNELS[0].url,
+        type: 'application/vnd.apple.mpegurl',
+        usedSourceTag: true,
+      },
+    ]);
 
-    // Manifest parses and first video frame decodes -> zero error banner
     const video = document.querySelector('video.live-video-el');
-    expect(video).toBeTruthy();
     act(() => {
-      hlsInstances[0].emit(Hls.Events.MANIFEST_PARSED, { levels: [{ height: 1080 }] });
       video.dispatchEvent(new Event('loadeddata'));
       video.dispatchEvent(new Event('playing'));
     });
-
     expect(document.body.textContent).not.toContain('Unable to play this channel');
     expect(document.body.textContent).not.toContain('Reconnecting');
   });
 
-  it('recovers from transient HTTP 503 manifest error via hls.js retry even when native .ts/.m3u8 fails on LG webOS 4.0', () => {
+  it('on LG webOS 4.0, fails over from native HLS to native MPEG-TS <source type="video/mp2t"> on Attempt 1', () => {
+    nativeFailureMode = 'hls_only';
     mountLiveTv();
     clickChannelRow('beIN Sports 1 HD');
+
+    // Attempt 0 (<source type="application/vnd.apple.mpegurl">) failed via non-bubbling <source> error
+    expect(nativeMounts.length).toBe(1);
+    expect(nativeMounts[0].type).toBe('application/vnd.apple.mpegurl');
+
+    // After 400ms backoff -> Attempt 1 mounts <source src="...55.ts" type="video/mp2t">!
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(nativeMounts.length).toBe(2);
+    expect(nativeMounts[1]).toEqual({
+      src: SAMPLE_CHANNELS[0].rawUrl,
+      type: 'video/mp2t',
+      usedSourceTag: true,
+    });
+    expect(hlsInstances.length).toBe(0);
+  });
+
+  it('on LG webOS 4.0, if BOTH native HLS and native TS fail, cleanly falls back to hls.js@1.5.20 (enableWorker=false) on Attempt 2', () => {
+    nativeFailureMode = 'all';
+    mountLiveTv();
+    clickChannelRow('beIN Sports 1 HD');
+
+    // Attempt 0: Native HLS failed -> Attempt 1 (400ms): Native TS failed -> Attempt 2 (900ms): hls.js!
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(nativeMounts.length).toBe(2);
+    expect(nativeMounts[1].type).toBe('video/mp2t');
+
+    act(() => {
+      vi.advanceTimersByTime(950);
+    });
     expect(hlsInstances.length).toBe(1);
+    expect(hlsInstances[0].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
+    expect(hlsInstances[0].config.enableWorker).toBe(false);
+    expect(hlsInstances[0].attachedWithCleanVideo).toBe(true);
 
-    // Attempt 0: server briefly returns HTTP 503 (NOT CORS code=0)
-    act(() => {
-      hlsInstances[0].emit(Hls.Events.ERROR, {
-        fatal: true,
-        type: Hls.ErrorTypes.NETWORK_ERROR,
-        response: { code: 503 },
-      });
-    });
-
-    // Must NOT immediately jump to broken .ts before backoff; enters Attempt 1 reconnect
-    expect(hlsInstances[0].destroyed).toBe(true);
-    expect(nativeLoadUrls).toEqual([]);
-
-    // Advance 600ms -> Attempt 1 tries native .ts fallback (fails immediately on LG webOS 4.0!)
-    act(() => {
-      vi.advanceTimersByTime(650);
-    });
-    expect(nativeLoadUrls).toEqual([SAMPLE_CHANNELS[0].rawUrl]);
-
-    // Advance 1500ms -> Attempt 2 MUST retry hls.js cleanly (clearing stale video.src!)
-    act(() => {
-      vi.advanceTimersByTime(1550);
-    });
-    expect(hlsInstances.length).toBe(2);
-    expect(hlsInstances[1].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
-    expect(hlsInstances[1].attachedWithCleanSrc).toBe(true);
-
-    // Attempt 2 succeeds -> plays cleanly with zero error
     const video = document.querySelector('video.live-video-el');
     act(() => {
-      hlsInstances[1].emit(Hls.Events.MANIFEST_PARSED, { levels: [] });
+      hlsInstances[0].emit(Hls.Events.MANIFEST_PARSED, { levels: [{ height: 1080 }] });
       video.dispatchEvent(new Event('playing'));
     });
     expect(document.body.textContent).not.toContain('Unable to play this channel');
   });
 
-  it('falls back to native ONCE on genuine CORS code=0, then still retries hls.js if native fails', () => {
-    mountLiveTv();
-    clickChannelRow('beIN Sports 1 HD');
-    expect(hlsInstances.length).toBe(1);
-
-    // Attempt 0: genuine CORS-blocked XHR (response.code === 0)
-    act(() => {
-      hlsInstances[0].emit(Hls.Events.ERROR, {
-        fatal: true,
-        type: Hls.ErrorTypes.NETWORK_ERROR,
-        response: { code: 0 },
-      });
-    });
-
-    // Immediately tried native rawUrl ONCE with 0ms delay
-    expect(nativeLoadUrls).toEqual([SAMPLE_CHANNELS[0].rawUrl]);
-
-    // Because native ALSO failed on LG webOS 4.0, it schedules Attempt 1 -> Attempt 2 retries hls.js!
-    act(() => {
-      vi.advanceTimersByTime(650); // Attempt 1 (native)
-    });
-    act(() => {
-      vi.advanceTimersByTime(1550); // Attempt 2 (hls.js!)
-    });
-    expect(hlsInstances.length).toBe(2);
-    expect(hlsInstances[1].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
-    expect(hlsInstances[1].attachedWithCleanSrc).toBe(true);
-  });
-
-  it('ignores spurious Chromium 53 error events on empty video src without triggering retries', () => {
+  it('ignores MEDIA_ERR_ABORTED (code 1) and empty-source spurious Chromium 53 errors', () => {
     mountLiveTv();
     clickChannelRow('beIN Sports 1 HD');
     const video = document.querySelector('video.live-video-el');
 
-    // Destroy hls manually and ensure src is empty, then fire a spurious Chromium 53 error event
+    // 1. MEDIA_ERR_ABORTED during reload must be ignored
+    Object.defineProperty(video, 'error', { value: { code: 1 }, configurable: true });
     act(() => {
-      hlsInstances[0].emit(Hls.Events.MANIFEST_PARSED, { levels: [] });
-      video.removeAttribute('src');
       video.dispatchEvent(new Event('error'));
     });
-
-    // Advance timers -> must NOT have scheduled any retry or created another Hls instance
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(2000);
     });
-    expect(hlsInstances.length).toBe(1);
-    expect(nativeLoadUrls).toEqual([]);
+    expect(nativeMounts.length).toBe(1);
+
+    // 2. Empty src/source error must be ignored
+    Object.defineProperty(video, 'error', { value: { code: 4 }, configurable: true });
+    act(() => {
+      video.removeAttribute('src');
+      while (video.firstChild) video.removeChild(video.firstChild);
+      video.dispatchEvent(new Event('error'));
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(nativeMounts.length).toBe(1);
   });
 
-  it('cleanly switches channels on LG webOS without decoder/error leaks', () => {
+  it('cleanly zaps between channels on LG webOS, detaching old <source> and mounting new channel', () => {
     mountLiveTv();
     clickChannelRow('beIN Sports 1 HD');
-    expect(hlsInstances.length).toBe(1);
-    expect(hlsInstances[0].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
+    expect(nativeMounts.length).toBe(1);
+    expect(nativeMounts[0].src).toBe(SAMPLE_CHANNELS[0].url);
 
     clickChannelRow('Al Jazeera Live');
-    expect(hlsInstances[0].destroyed).toBe(true);
-    expect(hlsInstances.length).toBe(2);
-    expect(hlsInstances[1].sourceUrl).toBe(SAMPLE_CHANNELS[1].url);
-    expect(hlsInstances[1].attachedWithCleanSrc).toBe(true);
-    expect(nativeLoadUrls).toEqual([]);
+    expect(nativeMounts.length).toBe(2);
+    expect(nativeMounts[1]).toEqual({
+      src: SAMPLE_CHANNELS[1].url,
+      type: 'application/vnd.apple.mpegurl',
+      usedSourceTag: true,
+    });
   });
 
-  it('fullscreen VideoPlayer starts Live TV on hls.js first on LG webOS 4.0 and recovers after 503', () => {
+  it('fullscreen VideoPlayer on LG webOS mounts native <source type> first and falls back to hls.js cleanly on Attempt 2', () => {
+    nativeFailureMode = 'all';
     act(() => {
       root.render(
         <VideoPlayer
@@ -344,12 +338,38 @@ describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
       );
     });
 
-    // Attempt 0 MUST start with hls.js, NOT raw .ts
+    expect(nativeMounts[0]).toEqual({
+      src: SAMPLE_CHANNELS[0].url,
+      type: 'application/vnd.apple.mpegurl',
+      usedSourceTag: true,
+    });
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(nativeMounts[1]).toEqual({
+      src: SAMPLE_CHANNELS[0].rawUrl,
+      type: 'video/mp2t',
+      usedSourceTag: true,
+    });
+    act(() => {
+      vi.advanceTimersByTime(950);
+    });
     expect(hlsInstances.length).toBe(1);
-    expect(hlsInstances[0].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
-    expect(nativeLoadUrls).toEqual([]);
+    expect(hlsInstances[0].config.enableWorker).toBe(false);
+    expect(hlsInstances[0].attachedWithCleanVideo).toBe(true);
+  });
 
-    // Transient 503 -> Attempt 1 native (fails on webOS 4.0) -> Attempt 2 hls.js cleanly recovers!
+  it('on Desktop Chromium (non-webOS), starts directly on hls.js (enableWorker=true) and recovers from 503', () => {
+    delete window.webOS;
+    nativeFailureMode = 'all';
+    mountLiveTv();
+    clickChannelRow('beIN Sports 1 HD');
+
+    expect(hlsInstances.length).toBe(1);
+    expect(hlsInstances[0].config.enableWorker).toBe(true);
+    expect(nativeMounts.length).toBe(0);
+
+    // Transient HTTP 503 -> Attempt 1 native -> Attempt 2 hls.js cleanly recovers!
     act(() => {
       hlsInstances[0].emit(Hls.Events.ERROR, {
         fatal: true,
@@ -358,21 +378,13 @@ describe('LG webOS 4.0 Live TV Playback & Recovery Integration', () => {
       });
     });
     act(() => {
-      vi.advanceTimersByTime(650);
+      vi.advanceTimersByTime(450);
     });
-    expect(nativeLoadUrls).toEqual([SAMPLE_CHANNELS[0].rawUrl]);
+    expect(nativeMounts.length).toBe(1);
     act(() => {
-      vi.advanceTimersByTime(1550);
+      vi.advanceTimersByTime(950);
     });
     expect(hlsInstances.length).toBe(2);
-    expect(hlsInstances[1].sourceUrl).toBe(SAMPLE_CHANNELS[0].url);
-    expect(hlsInstances[1].attachedWithCleanSrc).toBe(true);
-
-    const video = container.querySelector('video.player-video-el');
-    act(() => {
-      hlsInstances[1].emit(Hls.Events.MANIFEST_PARSED, { levels: [] });
-      video.dispatchEvent(new Event('playing'));
-    });
-    expect(container.textContent).not.toContain('Stream Error');
+    expect(hlsInstances[1].attachedWithCleanVideo).toBe(true);
   });
 });
