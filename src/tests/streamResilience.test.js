@@ -4,6 +4,7 @@ import {
   buildResilientHlsConfig,
   isWebOsTv,
   shouldPreferNativeLive,
+  planStreamAttempt,
   getBufferedAheadSeconds,
   getBufferedEndPercent,
   canSoftRecoverHlsInBackground,
@@ -168,4 +169,56 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
 
     wd.stop();
   });
+
+  it('plans Live TV attempts with hls.js first on LG webOS 4.0 and never starves HLS retries', () => {
+    const url = 'http://provider.local/live/u/p/55.m3u8';
+    const rawUrl = 'http://provider.local/live/u/p/55.ts';
+
+    // Simulate LG webOS 4.0 (preferNative must be false)
+    const plans = [0, 1, 2, 3, 4].map((attemptNum) =>
+      planStreamAttempt({
+        attemptNum,
+        url,
+        rawUrl,
+        isLikelyMp4: false,
+        hlsSupported: true,
+        preferNative: false,
+      })
+    );
+
+    // Attempt 0, 2, 4 MUST use hls.js with primary .m3u8; Attempt 1 uses rawUrl fallback; Attempt 3 uses primary native
+    expect(plans[0]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(plans[1]).toEqual({ mode: 'native', targetUrl: rawUrl });
+    expect(plans[2]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(plans[3]).toEqual({ mode: 'native', targetUrl: url });
+    expect(plans[4]).toEqual({ mode: 'hls', targetUrl: url });
+
+    // Non-webOS Safari (preferNative=true): starts native .m3u8, falls back to rawUrl, then still tries hls.js on 2 & 4
+    const safariPlans = [0, 1, 2, 3, 4].map((attemptNum) =>
+      planStreamAttempt({
+        attemptNum,
+        url,
+        rawUrl,
+        isLikelyMp4: false,
+        hlsSupported: true,
+        preferNative: true,
+      })
+    );
+    expect(safariPlans[0]).toEqual({ mode: 'native', targetUrl: url });
+    expect(safariPlans[1]).toEqual({ mode: 'native', targetUrl: rawUrl });
+    expect(safariPlans[2]).toEqual({ mode: 'hls', targetUrl: url });
+    expect(safariPlans[4]).toEqual({ mode: 'hls', targetUrl: url });
+
+    // MP4 VOD: always native, alternating url/rawUrl
+    const vod0 = planStreamAttempt({
+      attemptNum: 0,
+      url: 'http://provider.local/movie/1.mp4',
+      rawUrl: 'http://provider.local/movie/1.mp4',
+      isLikelyMp4: true,
+      hlsSupported: true,
+      preferNative: false,
+    });
+    expect(vod0).toEqual({ mode: 'native', targetUrl: 'http://provider.local/movie/1.mp4' });
+  });
 });
+

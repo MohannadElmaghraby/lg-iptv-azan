@@ -40,6 +40,51 @@ export function shouldPreferNativeLive(video) {
 }
 
 /**
+ * Pure playback engine & URL planner for Live TV / VOD attempts (0..MAX_AUTO_RETRIES).
+ * Guarantees on LG webOS 4.0 / Chromium (preferNative=false, hlsSupported=true, non-MP4):
+ * - Attempt 0: hls.js (primary .m3u8)
+ * - Attempt 1: native fallback (rawUrl .ts if different, else url)
+ * - Attempt 2: hls.js retry (primary .m3u8)
+ * - Attempt 3: native fallback (primary url)
+ * - Attempt 4: hls.js final retry (primary .m3u8)
+ */
+export function planStreamAttempt(opts) {
+  const attemptNum = Number(opts && opts.attemptNum) || 0;
+  const url = (opts && opts.url) || '';
+  const rawUrl = (opts && opts.rawUrl) || url;
+  const isLikelyMp4 = Boolean(opts && opts.isLikelyMp4);
+  const hlsSupported = Boolean(opts && opts.hlsSupported);
+  const preferNative = Boolean(opts && opts.preferNative);
+
+  if (preferNative) {
+    if (attemptNum === 0) return { mode: 'native', targetUrl: url };
+    if (attemptNum === 1 && rawUrl !== url) return { mode: 'native', targetUrl: rawUrl };
+    if (!isLikelyMp4 && hlsSupported && attemptNum % 2 === 0) {
+      return { mode: 'hls', targetUrl: url };
+    }
+    return {
+      mode: 'native',
+      targetUrl: (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url,
+    };
+  }
+
+  if (!isLikelyMp4 && hlsSupported) {
+    if (attemptNum === 1) {
+      return { mode: 'native', targetUrl: rawUrl !== url ? rawUrl : url };
+    }
+    if (attemptNum === 3) {
+      return { mode: 'native', targetUrl: url };
+    }
+    return { mode: 'hls', targetUrl: url };
+  }
+
+  return {
+    mode: 'native',
+    targetUrl: (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url,
+  };
+}
+
+/**
  * Returns an hls.js@1.5.x configuration tuned for BOTH fast Live TV startup and mid-stream resilience:
  * - Fast Live TV start: liveSyncDurationCount=2 (instead of 4) + startFragPrefetch=true + 24s Live buffer.
  * - Reliable IPTV manifest loading: 10s TTFB / 18s load timeout with 2 retries so slow Xtream servers

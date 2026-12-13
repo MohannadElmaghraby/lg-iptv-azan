@@ -18,6 +18,7 @@ import {
   MAX_BG_HLS_RECOVERIES,
   buildResilientHlsConfig,
   shouldPreferNativeLive,
+  planStreamAttempt,
   getBufferedAheadSeconds,
   canSoftRecoverHlsInBackground,
   createStallWatchdog,
@@ -772,31 +773,18 @@ const LiveTvView = React.memo(function LiveTvView({
     const launchStream = function (attemptNum) {
       if (cancelled) return;
       watchdog.reset(false);
-
-      if (preferNative) {
-        if (attemptNum === 0) {
-          startNative(url);
-        } else if (attemptNum === 1 && rawUrl !== url) {
-          startNative(rawUrl);
-        } else if (!isLikelyMp4 && Hls.isSupported() && attemptNum % 2 === 0) {
-          startHls(url);
-        } else {
-          startNative(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url);
-        }
-        return;
-      }
-
-      if (!isLikelyMp4 && Hls.isSupported()) {
-        if (attemptNum === 1) {
-          startNative(rawUrl !== url ? rawUrl : url);
-        } else if (attemptNum === 3) {
-          startNative(url);
-        } else {
-          startHls(url);
-        }
+      const plan = planStreamAttempt({
+        attemptNum,
+        url,
+        rawUrl,
+        isLikelyMp4,
+        hlsSupported: Hls.isSupported(),
+        preferNative,
+      });
+      if (plan.mode === 'hls') {
+        startHls(plan.targetUrl);
       } else {
-        const nextUrl = (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url;
-        startNative(nextUrl);
+        startNative(plan.targetUrl);
       }
     };
 

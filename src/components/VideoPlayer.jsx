@@ -11,6 +11,7 @@ import {
   MAX_BG_HLS_RECOVERIES,
   buildResilientHlsConfig,
   shouldPreferNativeLive,
+  planStreamAttempt,
   getBufferedAheadSeconds,
   getBufferedEndPercent,
   canSoftRecoverHlsInBackground,
@@ -518,31 +519,18 @@ export default function VideoPlayer({
       initialSeekDoneRef.current = false;
       watchdog.reset(false);
 
-      if (preferNativeLive) {
-        if (attemptNum === 0) {
-          startNativePlayback(url);
-        } else if (attemptNum === 1 && rawUrl !== url) {
-          startNativePlayback(rawUrl);
-        } else if (!isLikelyMp4 && Hls.isSupported() && attemptNum % 2 === 0) {
-          startHlsPlayback(url);
-        } else {
-          startNativePlayback(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url);
-        }
-        return;
-      }
-
-      if (!isLikelyMp4 && Hls.isSupported()) {
-        // Alternate between HLS and native / rawUrl across retries for maximum IPTV compatibility
-        if (attemptNum === 1) {
-          startNativePlayback(rawUrl !== url ? rawUrl : url);
-        } else if (attemptNum === 3) {
-          startNativePlayback(url);
-        } else {
-          startHlsPlayback(url);
-        }
+      const plan = planStreamAttempt({
+        attemptNum,
+        url,
+        rawUrl,
+        isLikelyMp4,
+        hlsSupported: Hls.isSupported(),
+        preferNative: preferNativeLive,
+      });
+      if (plan.mode === 'hls') {
+        startHlsPlayback(plan.targetUrl);
       } else {
-        const nextUrl = (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url;
-        startNativePlayback(nextUrl);
+        startNativePlayback(plan.targetUrl);
       }
     };
 
