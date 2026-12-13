@@ -7,15 +7,14 @@
  */
 
 export const MAX_AUTO_RETRIES = 4;
-export const RETRY_BACKOFF_MS = [500, 1500, 3000, 4500];
+export const RETRY_BACKOFF_MS = [600, 1500, 3000, 4500];
 export const MAX_BG_HLS_RECOVERIES = 4;
 export const BG_HLS_MIN_BUFFER_SEC = 2;
 export const STALL_MID_PLAYBACK_MS = 8000;
 export const STALL_INITIAL_LOAD_MS = 12000;
 
 /**
- * Detects LG webOS Smart TVs (webOS 3/4/5/6/22+, NetCast) where native <video>
- * decodes HLS (.m3u8) and MPEG-TS (.ts) directly in hardware via uMediaServer.
+ * Detects LG webOS Smart TVs (webOS 3/4/5/6/22+, NetCast).
  */
 export function isWebOsTv() {
   if (typeof window === 'undefined') return false;
@@ -25,12 +24,12 @@ export function isWebOsTv() {
 }
 
 /**
- * Returns true when Live TV should start directly on the native hardware <video> element
- * instead of booting JS hls.js transmuxing (avoids Web Worker startup, JS CPU overhead,
- * and CORS delays on LG webOS TVs, matching native IPTV apps' ~0.5-1s channel start).
+ * Returns true only on platforms with true native HLS support where MSE hls.js should not be used first
+ * (e.g. Safari/iOS). On LG webOS 4.0 (Chromium 53), plain <video src="...ts|.m3u8"> fails on many Xtream
+ * servers without MIME/Luna options, so hls.js (MSE) must always run first when supported.
  */
 export function shouldPreferNativeLive(video) {
-  if (isWebOsTv()) return true;
+  if (isWebOsTv()) return false;
   if (video && typeof video.canPlayType === 'function') {
     try {
       const hlsSupport = video.canPlayType('application/vnd.apple.mpegurl');
@@ -41,11 +40,12 @@ export function shouldPreferNativeLive(video) {
 }
 
 /**
- * Returns an hls.js@1.5.x configuration tuned for BOTH fast startup and mid-stream resilience:
- * - Fast Live TV start: liveSyncDurationCount=2 + startFragPrefetch=true + fast manifest fail-over (1 retry)
- *   so CORS-blocked or failing manifests fall back to native <video> immediately instead of stalling.
- * - Deep mid-stream resilience: maxBufferLength 30s Live / 45s VOD, liveSyncOnStallIncrease=1,
- *   bounded backBufferLength=15s for LG TV RAM, and persistent fragLoadPolicy / playlistLoadPolicy retries.
+ * Returns an hls.js@1.5.x configuration tuned for BOTH fast Live TV startup and mid-stream resilience:
+ * - Fast Live TV start: liveSyncDurationCount=2 (instead of 4) + startFragPrefetch=true + 24s Live buffer.
+ * - Reliable IPTV manifest loading: 10s TTFB / 18s load timeout with 2 retries so slow Xtream servers
+ *   never time out prematurely, while CORS-blocked streams still fail over quickly.
+ * - Deep mid-stream resilience: bounded backBufferLength=15s for LG TV RAM, liveSyncOnStallIncrease=1,
+ *   and persistent fragLoadPolicy / playlistLoadPolicy retries.
  */
 export function buildResilientHlsConfig(isLive) {
   const live = Boolean(isLive);
@@ -54,8 +54,8 @@ export function buildResilientHlsConfig(isLive) {
     lowLatencyMode: false,
     startFragPrefetch: true,
     abrEwmaDefaultEstimate: 5000000,
-    maxBufferLength: live ? 30 : 45,
-    maxMaxBufferLength: live ? 60 : 90,
+    maxBufferLength: live ? 24 : 45,
+    maxMaxBufferLength: live ? 48 : 90,
     backBufferLength: 15,
     maxBufferHole: 0.5,
     nudgeMaxRetry: 6,
@@ -64,17 +64,17 @@ export function buildResilientHlsConfig(isLive) {
     liveSyncOnStallIncrease: 1,
     manifestLoadPolicy: {
       default: {
-        maxTimeToFirstByteMs: 5000,
-        maxLoadTimeMs: 10000,
+        maxTimeToFirstByteMs: 10000,
+        maxLoadTimeMs: 18000,
         timeoutRetry: {
-          maxNumRetry: 1,
-          retryDelayMs: 300,
-          maxRetryDelayMs: 1000,
+          maxNumRetry: 2,
+          retryDelayMs: 400,
+          maxRetryDelayMs: 2000,
         },
         errorRetry: {
-          maxNumRetry: 1,
-          retryDelayMs: 300,
-          maxRetryDelayMs: 1000,
+          maxNumRetry: 2,
+          retryDelayMs: 400,
+          maxRetryDelayMs: 2000,
         },
       },
     },

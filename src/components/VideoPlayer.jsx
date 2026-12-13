@@ -346,6 +346,7 @@ export default function VideoPlayer({
     let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
     let hasLoadedManifest = false;
+    let triedFastNative = false;
     let lastKnownTime = resumeTargetRef.current || 0;
     let lastKnownDur = 0;
     let lastBufferedRounded = -1;
@@ -407,21 +408,17 @@ export default function VideoPlayer({
       }
     };
 
-    const startNativePlayback = function (fallbackUrl, isRetry) {
+    const startNativePlayback = function (fallbackUrl) {
       setUsingNativeFallback(true);
       destroyHls();
       const nextSrc = fallbackUrl || url;
-      if (isRetry) {
-        try {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-        } catch (e) { /* ignore */ }
-      }
+      try {
+        video.pause();
+      } catch (e) { /* ignore */ }
       video.src = nextSrc;
-      if (isRetry) {
+      try {
         video.load();
-      }
+      } catch (e) { /* ignore */ }
       video.play().catch(function () {});
     };
 
@@ -433,6 +430,12 @@ export default function VideoPlayer({
       hasLoadedManifest = false;
       const hls = new Hls(buildResilientHlsConfig(item.type === 'live'));
       hlsRef.current = hls;
+      if (video.getAttribute('src')) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+        } catch (e) { /* ignore */ }
+      }
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
 
@@ -471,11 +474,13 @@ export default function VideoPlayer({
           return;
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          // If manifest failed before playback ever started (e.g. CORS blocked),
-          // immediately switch to native hardware <video> with 0ms delay!
-          if (!hasLoadedManifest) {
+          // If XHR was outright CORS-blocked (HTTP status 0) before manifest ever parsed,
+          // try native <video> once right away instead of waiting for retry backoff.
+          const isCorsBlocked = Boolean(data.response && data.response.code === 0);
+          if (!hasLoadedManifest && isCorsBlocked && !triedFastNative) {
+            triedFastNative = true;
             destroyHls();
-            startNativePlayback(rawUrl !== url ? rawUrl : url, false);
+            startNativePlayback(rawUrl !== url ? rawUrl : url);
             return;
           }
           const ahead = getBufferedAheadSeconds(video);
@@ -493,8 +498,8 @@ export default function VideoPlayer({
             }, bgDelay);
             return;
           }
-          // Even with empty buffer, give hls.startLoad() one immediate shot before full teardown
-          if (bgHlsRecoveries === 0) {
+          // Even with empty buffer, give hls.startLoad() one immediate shot after manifest loaded
+          if (hasLoadedManifest && bgHlsRecoveries === 0) {
             bgHlsRecoveries += 1;
             try { hls.startLoad(); } catch (e) { /* ignore */ }
             return;
@@ -512,33 +517,32 @@ export default function VideoPlayer({
       }
       initialSeekDoneRef.current = false;
       watchdog.reset(false);
-      const isRetry = attemptNum > 0;
 
       if (preferNativeLive) {
-        const firstNative = rawUrl !== url ? rawUrl : url;
-        const secondNative = rawUrl !== url ? url : rawUrl;
         if (attemptNum === 0) {
-          startNativePlayback(firstNative, false);
-        } else if (attemptNum === 1 && secondNative !== firstNative) {
-          startNativePlayback(secondNative, true);
-        } else if (attemptNum <= 2 && !isLikelyMp4 && Hls.isSupported()) {
+          startNativePlayback(url);
+        } else if (attemptNum === 1 && rawUrl !== url) {
+          startNativePlayback(rawUrl);
+        } else if (!isLikelyMp4 && Hls.isSupported() && attemptNum % 2 === 0) {
           startHlsPlayback(url);
         } else {
-          startNativePlayback(attemptNum % 2 === 1 ? secondNative : firstNative, true);
+          startNativePlayback(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url);
         }
         return;
       }
 
       if (!isLikelyMp4 && Hls.isSupported()) {
         // Alternate between HLS and native / rawUrl across retries for maximum IPTV compatibility
-        if (attemptNum > 0 && attemptNum % 2 === 1) {
-          startNativePlayback(rawUrl !== url ? rawUrl : url, isRetry);
+        if (attemptNum === 1) {
+          startNativePlayback(rawUrl !== url ? rawUrl : url);
+        } else if (attemptNum === 3) {
+          startNativePlayback(url);
         } else {
           startHlsPlayback(url);
         }
       } else {
         const nextUrl = (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url;
-        startNativePlayback(nextUrl, isRetry);
+        startNativePlayback(nextUrl);
       }
     };
 
@@ -718,7 +722,7 @@ export default function VideoPlayer({
     };
     const onError = function () {
       if (cancelled) return;
-      if (!hlsRef.current) {
+      if (!hlsRef.current && video.getAttribute('src')) {
         scheduleRetry('error');
       }
     };

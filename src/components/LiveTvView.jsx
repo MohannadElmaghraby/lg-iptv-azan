@@ -617,6 +617,7 @@ const LiveTvView = React.memo(function LiveTvView({
     let bgHlsRecoveries = 0;
     let hlsMediaRetried = false;
     let hasLoadedManifest = false;
+    let triedFastNative = false;
 
     setStreamError('');
     setRetryStatus('');
@@ -676,22 +677,17 @@ const LiveTvView = React.memo(function LiveTvView({
       }
     };
 
-    const startNative = function (targetUrl, isRetry) {
+    const startNative = function (targetUrl) {
       setUsingNativeFallback(true);
       destroyHls();
       const nextSrc = targetUrl || url;
-      if (isRetry) {
-        // Full decoder reset only when retrying after an error/stall
-        try {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-        } catch (e) { /* ignore */ }
-      }
+      try {
+        video.pause();
+      } catch (e) { /* ignore */ }
       video.src = nextSrc;
-      if (isRetry) {
+      try {
         video.load();
-      }
+      } catch (e) { /* ignore */ }
       video.play().catch(function () {});
     };
 
@@ -703,6 +699,12 @@ const LiveTvView = React.memo(function LiveTvView({
       hasLoadedManifest = false;
       const hls = new Hls(buildResilientHlsConfig(true));
       hlsRef.current = hls;
+      if (video.getAttribute('src')) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+        } catch (e) { /* ignore */ }
+      }
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
 
@@ -734,11 +736,13 @@ const LiveTvView = React.memo(function LiveTvView({
           return;
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          // If manifest failed before playback ever started (e.g. CORS blocked on Xtream server),
-          // immediately switch to native hardware <video> with 0ms delay!
-          if (!hasLoadedManifest) {
+          // If XHR was outright CORS-blocked (HTTP status 0) before manifest ever parsed,
+          // try native <video> once right away instead of waiting for retry backoff.
+          const isCorsBlocked = Boolean(data.response && data.response.code === 0);
+          if (!hasLoadedManifest && isCorsBlocked && !triedFastNative) {
+            triedFastNative = true;
             destroyHls();
-            startNative(rawUrl !== url ? rawUrl : url, false);
+            startNative(rawUrl !== url ? rawUrl : url);
             return;
           }
           const ahead = getBufferedAheadSeconds(video);
@@ -754,7 +758,7 @@ const LiveTvView = React.memo(function LiveTvView({
             }, bgDelay);
             return;
           }
-          if (bgHlsRecoveries === 0) {
+          if (hasLoadedManifest && bgHlsRecoveries === 0) {
             bgHlsRecoveries += 1;
             try { hls.startLoad(); } catch (e) { /* ignore */ }
             return;
@@ -768,36 +772,31 @@ const LiveTvView = React.memo(function LiveTvView({
     const launchStream = function (attemptNum) {
       if (cancelled) return;
       watchdog.reset(false);
-      const isRetry = attemptNum > 0;
 
       if (preferNative) {
-        // LG webOS native hardware player first:
-        // On Xtream servers, direct MPEG-TS (.ts rawUrl) streams keyframes immediately (~0.5-1s,
-        // matching IPTV Smarters / IBO Player) without waiting for server-side HLS segment generation!
-        // Attempt 0: native rawUrl (.ts if available, else .m3u8) -> Attempt 1: native .m3u8 (url) -> Attempt 2: hls.js
-        const firstNative = rawUrl !== url ? rawUrl : url;
-        const secondNative = rawUrl !== url ? url : rawUrl;
         if (attemptNum === 0) {
-          startNative(firstNative, false);
-        } else if (attemptNum === 1 && secondNative !== firstNative) {
-          startNative(secondNative, true);
-        } else if (attemptNum <= 2 && !isLikelyMp4 && Hls.isSupported()) {
+          startNative(url);
+        } else if (attemptNum === 1 && rawUrl !== url) {
+          startNative(rawUrl);
+        } else if (!isLikelyMp4 && Hls.isSupported() && attemptNum % 2 === 0) {
           startHls(url);
         } else {
-          startNative(attemptNum % 2 === 1 ? secondNative : firstNative, true);
+          startNative(attemptNum % 2 === 1 && rawUrl !== url ? rawUrl : url);
         }
         return;
       }
 
       if (!isLikelyMp4 && Hls.isSupported()) {
-        if (attemptNum > 0 && attemptNum % 2 === 1) {
-          startNative(rawUrl !== url ? rawUrl : url, isRetry);
+        if (attemptNum === 1) {
+          startNative(rawUrl !== url ? rawUrl : url);
+        } else if (attemptNum === 3) {
+          startNative(url);
         } else {
           startHls(url);
         }
       } else {
         const nextUrl = (attemptNum % 2 === 1 && rawUrl !== url) ? rawUrl : url;
-        startNative(nextUrl, isRetry);
+        startNative(nextUrl);
       }
     };
 
@@ -872,7 +871,7 @@ const LiveTvView = React.memo(function LiveTvView({
     };
     const onError = function () {
       if (cancelled) return;
-      if (!hlsRef.current) {
+      if (!hlsRef.current && video.getAttribute('src')) {
         scheduleRetry();
       }
     };

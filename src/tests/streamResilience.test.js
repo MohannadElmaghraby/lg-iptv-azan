@@ -31,12 +31,13 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
 
     expect(liveCfg.lowLatencyMode).toBe(false);
     expect(liveCfg.startFragPrefetch).toBe(true);
-    expect(liveCfg.maxBufferLength).toBe(30);
+    expect(liveCfg.maxBufferLength).toBe(24);
     expect(liveCfg.backBufferLength).toBe(15);
     expect(liveCfg.liveSyncDurationCount).toBe(2);
-    // Initial manifest fails fast (1 retry) so CORS/manifest errors never stall startup
-    expect(liveCfg.manifestLoadPolicy.default.errorRetry.maxNumRetry).toBe(1);
-    expect(liveCfg.manifestLoadPolicy.default.timeoutRetry.maxNumRetry).toBe(1);
+    // Initial manifest keeps reliable IPTV timeouts (10s TTFB, 2 retries) without stalling forever
+    expect(liveCfg.manifestLoadPolicy.default.maxTimeToFirstByteMs).toBe(10000);
+    expect(liveCfg.manifestLoadPolicy.default.errorRetry.maxNumRetry).toBe(2);
+    expect(liveCfg.manifestLoadPolicy.default.timeoutRetry.maxNumRetry).toBe(2);
     // Mid-stream fragments/playlists keep generous silent background retries
     expect(liveCfg.fragLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(8);
     expect(liveCfg.playlistLoadPolicy.default.errorRetry.maxNumRetry).toBeGreaterThanOrEqual(6);
@@ -47,21 +48,22 @@ describe('Stream Buffer Resilience & Background Recovery', () => {
     expect(vodCfg.backBufferLength).toBe(15);
   });
 
-  it('prefers native hardware Live TV playback on LG webOS and native-HLS browsers', () => {
+  it('uses hls.js first on LG webOS 4.0 and native HLS only on non-webOS native-HLS browsers', () => {
     // Plain jsdom / desktop Chrome without native HLS -> false (uses hls.js)
     const noNativeVideo = { canPlayType: () => '' };
     expect(isWebOsTv()).toBe(false);
     expect(shouldPreferNativeLive(noNativeVideo)).toBe(false);
 
-    // Native HLS capable <video> (Safari / webOS) -> true
+    // Non-webOS native HLS capable <video> (Safari / iOS) -> true
     const nativeHlsVideo = { canPlayType: (t) => (t === 'application/vnd.apple.mpegurl' ? 'maybe' : '') };
     expect(shouldPreferNativeLive(nativeHlsVideo)).toBe(true);
 
-    // LG webOS global detected -> true even if canPlayType returns ''
+    // LG webOS TV MUST return false so hls.js (MSE) runs first (plain <video src="...ts|.m3u8"> fails on webOS 4.0)
     window.webOS = { platformBack: () => {} };
     try {
       expect(isWebOsTv()).toBe(true);
-      expect(shouldPreferNativeLive(noNativeVideo)).toBe(true);
+      expect(shouldPreferNativeLive(noNativeVideo)).toBe(false);
+      expect(shouldPreferNativeLive(nativeHlsVideo)).toBe(false);
     } finally {
       delete window.webOS;
     }
