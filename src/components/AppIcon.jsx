@@ -260,6 +260,42 @@ export default function AppIcon({ name, size = 24, color, style }) {
         </svg>
       );
 
+    case 'lock':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <path d="M7 10 V7 A5 5 0 0 1 17 7 V10" fill="none" stroke={color || '#facc15'} strokeWidth="2.4" strokeLinecap="round" />
+          <rect x="4" y="10" width="16" height="11" rx="2.5" fill="none" stroke={color || '#facc15'} strokeWidth="2.4" />
+          <circle cx="12" cy="15.5" r="1.7" fill={color || '#facc15'} />
+        </svg>
+      );
+
+    case 'shield':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <path
+            d="M12 2.5 L20 6 V11.5 C20 16.5 16.6 20.2 12 22 C7.4 20.2 4 16.5 4 11.5 V6 Z"
+            fill="none"
+            stroke={color || '#34d399'}
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          <path d="M8.5 12.2 L10.9 14.6 L15.8 9.6" fill="none" stroke={color || '#34d399'} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+
+    case 'cloud':
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" style={wrapStyle} aria-hidden="true">
+          <path
+            d="M6.5 19 H17.8 A4.2 4.2 0 0 0 18.2 10.7 A5.8 5.8 0 0 0 7 9.2 A4.5 4.5 0 0 0 6.5 19 Z"
+            fill="none"
+            stroke={color || '#38bdf8'}
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
     default:
       return null;
   }

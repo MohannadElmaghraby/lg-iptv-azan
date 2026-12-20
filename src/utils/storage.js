@@ -1,3 +1,5 @@
+import { isProtectedKey, mirrorKeyToVault, deleteKeyFromVault } from './userDataVault.js';
+
 const PREFIX = 'asyadtv_';
 
 export function readStorage(key, fallback) {
@@ -16,25 +18,33 @@ export function readStorage(key, fallback) {
 }
 
 export function writeStorage(key, value) {
+  let ok = false;
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return false;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      ok = true;
     }
-    window.localStorage.setItem(PREFIX + key, JSON.stringify(value));
-    return true;
   } catch (e) {
-    return false;
+    ok = false;
   }
+  if (isProtectedKey(key)) {
+    mirrorKeyToVault(key, value);
+  }
+  return ok;
 }
 
 export function removeStorage(key) {
+  let ok = false;
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return false;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(PREFIX + key);
+      ok = true;
     }
-    window.localStorage.removeItem(PREFIX + key);
-    return true;
   } catch (e) {
-    return false;
+    ok = false;
   }
+  if (isProtectedKey(key)) {
+    deleteKeyFromVault(key);
+  }
+  return ok;
 }

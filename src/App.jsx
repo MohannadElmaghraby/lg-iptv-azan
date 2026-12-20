@@ -29,6 +29,10 @@ import {
   clearCachedCatalog,
   waitForPendingCacheWrites,
 } from './utils/catalogCache.js';
+import {
+  syncVaultWithLocalStorage,
+  waitForPendingVaultWrites,
+} from './utils/userDataVault.js';
 import { loadFavorites, toggleFavoriteItem } from './utils/favorites.js';
 import {
   loadWatchProgress,
@@ -378,92 +382,139 @@ export default function App() {
     setActiveTab('settings');
   }, [sourceConfig, stampSyncedCategories, handleLoadM3uUrl]);
 
-  // Instant startup: load compact cached catalog (<150ms) and never auto-reload over the network
-  // when cached content is already saved — users refresh on demand with Home Screen "Sync Now" buttons.
+  const hydrateUserStateFromStorage = useCallback(function () {
+    const nextSource = readStorage(SOURCE_CONFIG_KEY, null);
+    setSourceConfig(nextSource);
+    sourceConfigRef.current = nextSource;
+
+    const nextConvert = readStorage(CONVERT_TS_KEY, true);
+    setConvertTsToM3u8(nextConvert);
+    convertTsRef.current = nextConvert;
+
+    const rawSynced = readStorage(LAST_SYNCED_KEY, null);
+    setLastSynced(rawSynced && typeof rawSynced === 'object' ? rawSynced : { live: 0, movies: 0, series: 0 });
+
+    setFavorites(loadFavorites());
+    const nextProgress = loadWatchProgress();
+    setWatchProgress(nextProgress);
+    watchProgressRef.current = nextProgress;
+    setWatchHistory(loadWatchHistory());
+    setAzanSettings(loadAzanSettings());
+    setParentPin(readStorage(PARENT_PIN_KEY, '0000'));
+    return nextSource;
+  }, []);
+
+  const handleBackupRestored = useCallback(function () {
+    const restoredSource = hydrateUserStateFromStorage();
+    setFavToast('✓ Restored provider, Continue Watching & Favorites');
+    if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+    favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 3200);
+
+    if (!restoredSource) return;
+    if (restoredSource.mode === 'xtream' && restoredSource.xtream) {
+      handleLoadXtream(restoredSource.xtream);
+    } else if (restoredSource.mode === 'm3u_url' && restoredSource.m3uUrl) {
+      handleLoadM3uUrl(restoredSource.m3uUrl);
+    }
+  }, [hydrateUserStateFromStorage, handleLoadXtream, handleLoadM3uUrl]);
+
+  // Instant startup: sync isolated IndexedDB Vault first (auto-recovers if webOS wiped localStorage),
+  // then load compact cached catalog (<150ms) without auto-reloading over the network when cached.
   useEffect(function () {
     let mounted = true;
-    const saved = readStorage(SOURCE_CONFIG_KEY, null);
-    if (saved && saved.mode === 'xtream' && saved.xtream) {
-      writeStorage(LAST_XTREAM_KEY, saved.xtream);
-    }
 
-    loadCachedCatalog({
-      sourceConfig: saved,
-      convertTs: convertTsRef.current,
-    }).then(function (cached) {
+    syncVaultWithLocalStorage().then(function (vaultRes) {
       if (!mounted) return;
-      const hasCachedItems = Boolean(
-        cached &&
-        ((cached.live && cached.live.length > 0) ||
-          (cached.movies && cached.movies.length > 0) ||
-          (cached.series && cached.series.length > 0))
-      );
-      if (hasCachedItems) {
-        setCatalog(cached);
-        // Hydrate per-category timestamps from cachedAt if this device upgraded from an older version
-        if (cached.cachedAt) {
-          setLastSynced(function (prev) {
-            if (prev && (prev.live || prev.movies || prev.series)) return prev;
-            const seeded = { live: cached.cachedAt, movies: cached.cachedAt, series: cached.cachedAt };
-            writeStorage(LAST_SYNCED_KEY, seeded);
-            return seeded;
-          });
-        }
-        // If a tight TV storage quota skipped one category on save, silently refresh ONLY that missing bucket
-        const missing = Array.isArray(cached.missingCategories) ? cached.missingCategories : [];
-        if (missing.length > 0 && saved && saved.mode === 'xtream' && saved.xtream) {
-          missing.forEach(function (catType) {
-            setSyncingMap(function (prev) {
-              return Object.assign({}, prev, { [catType]: true });
+      if (vaultRes && Array.isArray(vaultRes.restoredKeys) && vaultRes.restoredKeys.length > 0) {
+        hydrateUserStateFromStorage();
+        setFavToast('✓ Recovered saved provider & Continue Watching from TV Vault');
+        if (favToastTimerRef.current) clearTimeout(favToastTimerRef.current);
+        favToastTimerRef.current = setTimeout(function () { setFavToast(''); }, 3600);
+      }
+
+      const saved = readStorage(SOURCE_CONFIG_KEY, null);
+      if (saved && saved.mode === 'xtream' && saved.xtream) {
+        writeStorage(LAST_XTREAM_KEY, saved.xtream);
+      }
+
+      loadCachedCatalog({
+        sourceConfig: saved,
+        convertTs: convertTsRef.current,
+      }).then(function (cached) {
+        if (!mounted) return;
+        const hasCachedItems = Boolean(
+          cached &&
+          ((cached.live && cached.live.length > 0) ||
+            (cached.movies && cached.movies.length > 0) ||
+            (cached.series && cached.series.length > 0))
+        );
+        if (hasCachedItems) {
+          setCatalog(cached);
+          // Hydrate per-category timestamps from cachedAt if this device upgraded from an older version
+          if (cached.cachedAt) {
+            setLastSynced(function (prev) {
+              if (prev && (prev.live || prev.movies || prev.series)) return prev;
+              const seeded = { live: cached.cachedAt, movies: cached.cachedAt, series: cached.cachedAt };
+              writeStorage(LAST_SYNCED_KEY, seeded);
+              return seeded;
             });
-            fetchXtreamCategory(saved.xtream, catType, { convertTs: convertTsRef.current })
-              .then(function (fresh) {
-                if (!mounted) return;
-                setCatalog(function (prev) {
-                  const nextLive = catType === 'live' ? fresh.items : (prev.live || []);
-                  const nextMovies = catType === 'movies' ? fresh.items : (prev.movies || []);
-                  const nextSeries = catType === 'series' ? fresh.items : (prev.series || []);
-                  const nextGroups = Object.assign({}, prev.groups || { live: [], movies: [], series: [] }, {
-                    [catType]: fresh.groups || [],
-                  });
-                  return {
-                    items: nextLive.concat(nextMovies, nextSeries),
-                    live: nextLive,
-                    movies: nextMovies,
-                    series: nextSeries,
-                    groups: nextGroups,
-                  };
-                });
-                stampSyncedCategories([catType]);
-              })
-              .catch(function () { /* keep other cached categories usable */ })
-              .finally(function () {
-                if (!mounted) return;
-                setSyncingMap(function (prev) {
-                  return Object.assign({}, prev, { [catType]: false });
-                });
+          }
+          // If a tight TV storage quota skipped one category on save, silently refresh ONLY that missing bucket
+          const missing = Array.isArray(cached.missingCategories) ? cached.missingCategories : [];
+          if (missing.length > 0 && saved && saved.mode === 'xtream' && saved.xtream) {
+            missing.forEach(function (catType) {
+              setSyncingMap(function (prev) {
+                return Object.assign({}, prev, { [catType]: true });
               });
-          });
+              fetchXtreamCategory(saved.xtream, catType, { convertTs: convertTsRef.current })
+                .then(function (fresh) {
+                  if (!mounted) return;
+                  setCatalog(function (prev) {
+                    const nextLive = catType === 'live' ? fresh.items : (prev.live || []);
+                    const nextMovies = catType === 'movies' ? fresh.items : (prev.movies || []);
+                    const nextSeries = catType === 'series' ? fresh.items : (prev.series || []);
+                    const nextGroups = Object.assign({}, prev.groups || { live: [], movies: [], series: [] }, {
+                      [catType]: fresh.groups || [],
+                    });
+                    return {
+                      items: nextLive.concat(nextMovies, nextSeries),
+                      live: nextLive,
+                      movies: nextMovies,
+                      series: nextSeries,
+                      groups: nextGroups,
+                    };
+                  });
+                  stampSyncedCategories([catType]);
+                })
+                .catch(function () { /* keep other cached categories usable */ })
+                .finally(function () {
+                  if (!mounted) return;
+                  setSyncingMap(function (prev) {
+                    return Object.assign({}, prev, { [catType]: false });
+                  });
+                });
+            });
+          }
+          return;
         }
-        return;
-      }
 
-      if (!saved) return;
+        if (!saved) return;
 
-      if (saved.mode === 'm3u_url' && saved.m3uUrl) {
-        handleLoadM3uUrl(saved.m3uUrl);
-      } else if (saved.mode === 'm3u_file') {
-        const cachedText = readStorage(LOCAL_M3U_CACHE_KEY, '');
-        if (cachedText) {
-          applyM3uText(cachedText, saved.fileName || 'Saved M3U File', null);
+        if (saved.mode === 'm3u_url' && saved.m3uUrl) {
+          handleLoadM3uUrl(saved.m3uUrl);
+        } else if (saved.mode === 'm3u_file') {
+          const cachedText = readStorage(LOCAL_M3U_CACHE_KEY, '');
+          if (cachedText) {
+            applyM3uText(cachedText, saved.fileName || 'Saved M3U File', null);
+          }
+        } else if (saved.mode === 'xtream' && saved.xtream) {
+          handleLoadXtream(saved.xtream);
         }
-      } else if (saved.mode === 'xtream' && saved.xtream) {
-        handleLoadXtream(saved.xtream);
-      }
+      });
     });
 
     return function () { mounted = false; };
-  }, [handleLoadM3uUrl, handleLoadXtream, applyM3uText, stampSyncedCategories]);
+  }, [handleLoadM3uUrl, handleLoadXtream, applyM3uText, stampSyncedCategories, hydrateUserStateFromStorage]);
 
   const handleToggleConvertTs = function (nextVal) {
     setConvertTsToM3u8(nextVal);
@@ -769,7 +820,7 @@ export default function App() {
   const handleConfirmExitApp = useCallback(async function () {
     setShowExitConfirm(false);
     try {
-      await waitForPendingCacheWrites(800);
+      await Promise.all([waitForPendingCacheWrites(800), waitForPendingVaultWrites(800)]);
     } catch (e) { /* ignore */ }
     try {
       if (window.webOS && typeof window.webOS.platformBack === 'function') {
@@ -794,6 +845,8 @@ export default function App() {
       const selectors = [
         '[data-modal-scope="azan-overlay"]',
         '[data-modal-scope="kids-lock"]',
+        '[data-modal-scope="clear-source-modal"]',
+        '[data-modal-scope="settings-pin-modal"]',
         '[data-modal-scope="exit-modal"]',
         '[data-modal-scope="remove-continue-modal"]',
         '[data-modal-scope="resume-modal"]',
@@ -1200,6 +1253,8 @@ export default function App() {
             {activeTab === 'settings' && (
               <SettingsView
                 sourceConfig={sourceConfig}
+                catalog={catalog}
+                parentPin={parentPin}
                 convertTsToM3u8={convertTsToM3u8}
                 loadingSource={loadingSource}
                 sourceStatus={sourceStatus}
@@ -1208,6 +1263,7 @@ export default function App() {
                 onLoadM3uFileText={handleLoadM3uFileText}
                 onLoadXtream={handleLoadXtream}
                 onClearCatalog={handleClearCatalog}
+                onBackupRestored={handleBackupRestored}
                 onAddKidsChannels={function (url, title) {
                   handleAddKidsChannels(url, title).then(function (ok) {
                     if (ok) setActiveTab('live');

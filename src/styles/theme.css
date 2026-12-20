@@ -4055,3 +4055,24 @@ select {
   -webkit-animation: csPulse 1s ease-in-out infinite;
   animation: csPulse 1s ease-in-out infinite;
 }
+
+/* =====================================================================
+   Protected Provider Settings & Backup / Restore (Chromium 53 safe)
+   ===================================================================== */
+.settings-protected-card {
+  border-color: rgba(52, 211, 153, 0.45);
+  background-color: rgba(16, 185, 129, 0.06);
+}
+
+.settings-danger-zone {
+  border-color: rgba(239, 68, 68, 0.45);
+  background-color: rgba(239, 68, 68, 0.06);
+}
+
+.settings-cloud-box {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background-color: rgba(15, 23, 42, 0.72);
+}
