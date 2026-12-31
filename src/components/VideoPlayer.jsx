@@ -1065,7 +1065,7 @@ export default function VideoPlayer({
       // - Otherwise, navigate horizontally across OSD buttons.
       if (code === WEBOS_KEYS.LEFT || code === WEBOS_KEYS.RIGHT) {
         const onSeekBar = Boolean(seekBarRef.current && document.activeElement === seekBarRef.current);
-        const inButtonNav = osdVisible && osdNavModeRef.current && !onSeekBar;
+        const inButtonNav = Boolean(openDrawer) || (osdVisible && osdNavModeRef.current && !onSeekBar);
         if (!inButtonNav) {
           e.preventDefault();
           e.stopPropagation();
@@ -1098,7 +1098,7 @@ export default function VideoPlayer({
       // Predictable 3-row VOD navigation: Top Bar <-> Timeline Seek Bar (current time) <-> Bottom Controls (-10s / Play / +10s)
       if (code === WEBOS_KEYS.UP || code === WEBOS_KEYS.DOWN) {
         const isVod = Boolean(item && item.type !== 'live');
-        if (!osdVisible || !osdNavModeRef.current) {
+        if (!openDrawer && (!osdVisible || !osdNavModeRef.current)) {
           e.preventDefault();
           e.stopPropagation();
           showOsd(true, code === WEBOS_KEYS.UP && isVod ? 'seekbar' : 'play');
