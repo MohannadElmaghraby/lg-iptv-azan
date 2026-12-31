@@ -4,6 +4,13 @@ import Hls from 'hls.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
 import PinnedCategoryRow from './PinnedCategoryRow.jsx';
+import AspectRatioDrawer from './AspectRatioDrawer.jsx';
+import {
+  DEFAULT_ASPECT_STATE,
+  buildVideoAspectStyle,
+  getAspectDisplayLabel,
+  isDefaultAspectState,
+} from '../utils/videoAspect.js';
 import {
   normalizeSearchText,
   prepareSearchIndex,
@@ -38,14 +45,6 @@ const GROUPS_BATCH = 25;
 const INITIAL_CHANNELS = 45;
 const CHANNELS_BATCH = 30;
 const LONG_PRESS_MS = 550;
-
-const ASPECT_MODES = [
-  { id: 'fit', label: 'Fit (Original)', style: { width: '100%', height: '100%', objectFit: 'contain' } },
-  { id: '16_9', label: '16:9 Fill', style: { width: '100%', height: '100%', objectFit: 'fill' } },
-  { id: '4_3', label: '4:3 Classic', style: { width: '100%', height: '100%', objectFit: 'fill', transform: 'scaleX(0.75)' } },
-  { id: 'zoom', label: 'Zoom (Crop)', style: { width: '100%', height: '100%', objectFit: 'cover', transform: 'scale(1.18)' } },
-  { id: 'cinema', label: 'Cinema 21:9', style: { width: '100%', height: '100%', objectFit: 'fill', transform: 'scaleY(0.74)' } },
-];
 
 function formatEpgClock(tsMs, fallbackStr) {
   if (tsMs && isFinite(tsMs) && tsMs > 0) {
@@ -250,7 +249,7 @@ const LiveTvView = React.memo(function LiveTvView({
   const [retryStatus, setRetryStatus] = useState('');
   const [manualRetryCount, setManualRetryCount] = useState(0);
   const [usingNativeFallback, setUsingNativeFallback] = useState(false);
-  const [aspectIdx, setAspectIdx] = useState(0);
+  const [aspectState, setAspectState] = useState(DEFAULT_ASPECT_STATE);
   const [qualities, setQualities] = useState([]);
   const [selectedQuality, setSelectedQuality] = useState(-1);
   const [audioTracks, setAudioTracks] = useState([]);
@@ -1141,12 +1140,24 @@ const LiveTvView = React.memo(function LiveTvView({
     }
   };
 
-  const cycleAspectRatio = function () {
-    const nextIdx = (aspectIdx + 1) % ASPECT_MODES.length;
-    setAspectIdx(nextIdx);
-    showHudToast('Aspect Ratio: ' + ASPECT_MODES[nextIdx].label);
+  const handleChangeAspect = function (nextState) {
+    setAspectState(nextState);
+    showHudToast('Aspect: ' + getAspectDisplayLabel(nextState));
     showFsOsd(true);
   };
+
+  useEffect(function () {
+    if (openDrawer === 'aspect') {
+      const timer = setTimeout(function () {
+        const btn = document.querySelector('.aspect-drawer .aspect-step-btn');
+        if (btn && typeof btn.focus === 'function') {
+          try { btn.focus(); } catch (e) { /* ignore */ }
+        }
+      }, 20);
+      return function () { clearTimeout(timer); };
+    }
+    return undefined;
+  }, [openDrawer]);
 
   const handleSelectQuality = function (idx) {
     setSelectedQuality(idx);
@@ -1186,7 +1197,9 @@ const LiveTvView = React.memo(function LiveTvView({
   const nowProgram = epgList.length > 0 ? epgList[0] : null;
   const nextProgram = epgList.length > 1 ? epgList[1] : null;
   const nowProgressPct = computeEpgProgress(nowProgram);
-  const aspectMode = ASPECT_MODES[aspectIdx];
+  const aspectStyle = buildVideoAspectStyle(aspectState);
+  const aspectLabel = getAspectDisplayLabel(aspectState);
+  const aspectModified = !isDefaultAspectState(aspectState);
   const activeIsFavorite = Boolean(activeChannel && favIdMap[activeChannel.id]);
 
   return (
@@ -1564,7 +1577,7 @@ const LiveTvView = React.memo(function LiveTvView({
                 width={isFullScreen ? 1920 : previewRect.width}
                 height={isFullScreen ? 1080 : previewRect.height}
                 preload="auto"
-                style={Object.assign({}, aspectMode.style, { backgroundColor: 'transparent' })}
+                style={Object.assign({}, aspectStyle, { backgroundColor: 'transparent' })}
                 playsInline
               />
 
@@ -1702,10 +1715,13 @@ const LiveTvView = React.memo(function LiveTvView({
                       <button
                         type="button"
                         data-focusable="true"
-                        className={'smarters-osd-pill' + (aspectIdx !== 0 ? ' active' : '')}
-                        onClick={cycleAspectRatio}
+                        className={'smarters-osd-pill' + (aspectModified || openDrawer === 'aspect' ? ' active' : '')}
+                        onClick={function () {
+                          setOpenDrawer(openDrawer === 'aspect' ? null : 'aspect');
+                          showFsOsd(true);
+                        }}
                       >
-                        Aspect: {aspectMode.label}
+                        Aspect: {aspectLabel}
                       </button>
 
                       <button
@@ -1751,7 +1767,16 @@ const LiveTvView = React.memo(function LiveTvView({
                     </div>
                   </div>
 
-                  {openDrawer && (
+                  {openDrawer === 'aspect' && (
+                    <AspectRatioDrawer
+                      aspectState={aspectState}
+                      onChangeAspect={handleChangeAspect}
+                      onKeepAlive={function () { showFsOsd(true); }}
+                      onClose={function () { setOpenDrawer(null); }}
+                    />
+                  )}
+
+                  {openDrawer && openDrawer !== 'aspect' && (
                     <div
                       className="panel player-drawer"
                       style={{

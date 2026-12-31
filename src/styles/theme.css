@@ -4076,3 +4076,137 @@ select {
   border: 1px solid rgba(56, 189, 248, 0.35);
   background-color: rgba(15, 23, 42, 0.72);
 }
+
+/* =====================================================================
+   Video Player Aspect & Screen Fit Drawer (Chromium 53 / webOS 4.0 safe)
+   ===================================================================== */
+.aspect-drawer {
+  align-self: flex-end;
+  margin-right: 38px;
+  width: 470px;
+  padding: 18px 20px;
+  background-color: rgba(8, 13, 24, 0.84);
+  border: 2px solid rgba(34, 211, 238, 0.5);
+  border-radius: 16px;
+  pointer-events: auto;
+}
+
+.aspect-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.aspect-drawer-title {
+  font-size: 19px;
+  font-weight: 800;
+  color: #38bdf8;
+}
+
+.aspect-drawer-sub {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.aspect-mini-btn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background-color: rgba(15, 23, 42, 0.88);
+  color: #e2e8f0;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aspect-mini-btn:focus,
+.aspect-mini-btn:hover {
+  outline: none;
+  border-color: #facc15;
+  background-color: rgba(250, 204, 21, 0.18);
+  color: #ffffff;
+}
+
+.aspect-axis-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background-color: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.aspect-axis-info {
+  margin-right: 12px;
+}
+
+.aspect-axis-label {
+  font-size: 16px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.aspect-axis-hint {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.aspect-stepper {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.aspect-step-btn {
+  width: 44px;
+  height: 40px;
+  border-radius: 10px;
+  border: 2px solid rgba(56, 189, 248, 0.45);
+  background-color: rgba(14, 116, 144, 0.24);
+  color: #ffffff;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.aspect-step-btn:focus,
+.aspect-step-btn:hover {
+  outline: none;
+  border-color: #facc15;
+  background-color: #0ea5e9;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.55);
+}
+
+.aspect-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.aspect-step-val {
+  min-width: 66px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+  color: #e2e8f0;
+  margin: 0 8px;
+}
+
+.aspect-step-val.modified {
+  color: #facc15;
+}
+
+.aspect-presets-label {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin: 12px 0 8px 0;
+}

@@ -5,6 +5,13 @@ import { WEBOS_KEYS } from '../utils/spatialNav.js';
 import { fetchXtreamShortEpg } from '../utils/xtreamClient.js';
 import AppIcon from './AppIcon.jsx';
 import LoadingSpinner from './LoadingSpinner.jsx';
+import AspectRatioDrawer from './AspectRatioDrawer.jsx';
+import {
+  DEFAULT_ASPECT_STATE,
+  buildVideoAspectStyle,
+  getAspectDisplayLabel,
+  isDefaultAspectState,
+} from '../utils/videoAspect.js';
 import {
   MAX_AUTO_RETRIES,
   RETRY_BACKOFF_MS,
@@ -20,14 +27,6 @@ import {
   canSoftRecoverHlsInBackground,
   createStallWatchdog,
 } from '../utils/streamResilience.js';
-
-const ASPECT_MODES = [
-  { id: 'fit', label: 'Fit (Original)', style: { width: '100%', height: '100%', objectFit: 'contain' } },
-  { id: '16_9', label: '16:9 Fill', style: { width: '100%', height: '100%', objectFit: 'fill' } },
-  { id: '4_3', label: '4:3 Classic', style: { width: '100%', height: '100%', objectFit: 'fill', transform: 'scaleX(0.75)' } },
-  { id: 'zoom', label: 'Zoom (Crop)', style: { width: '100%', height: '100%', objectFit: 'cover', transform: 'scale(1.18)' } },
-  { id: 'cinema', label: 'Cinema 21:9', style: { width: '100%', height: '100%', objectFit: 'fill', transform: 'scaleY(0.74)' } },
-];
 
 export default function VideoPlayer({
   item,
@@ -74,7 +73,7 @@ export default function VideoPlayer({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPct, setBufferedPct] = useState(0);
-  const [aspectIdx, setAspectIdx] = useState(0);
+  const [aspectState, setAspectState] = useState(DEFAULT_ASPECT_STATE);
   const [hudToast, setHudToast] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [retryStatus, setRetryStatus] = useState('');
@@ -892,12 +891,24 @@ export default function VideoPlayer({
     showOsd(false);
   }, [item, liveChannels, onSwitchChannel, showOsd]);
 
-  const cycleAspectRatio = function () {
-    const nextIdx = (aspectIdx + 1) % ASPECT_MODES.length;
-    setAspectIdx(nextIdx);
-    showHudToast('Aspect Ratio: ' + ASPECT_MODES[nextIdx].label);
+  const handleChangeAspect = function (nextState) {
+    setAspectState(nextState);
+    showHudToast('Aspect: ' + getAspectDisplayLabel(nextState));
     showOsd(true);
   };
+
+  useEffect(function () {
+    if (openDrawer === 'aspect') {
+      const timer = setTimeout(function () {
+        const btn = document.querySelector('.aspect-drawer .aspect-step-btn');
+        if (btn && typeof btn.focus === 'function') {
+          try { btn.focus(); } catch (e) { /* ignore */ }
+        }
+      }, 20);
+      return function () { clearTimeout(timer); };
+    }
+    return undefined;
+  }, [openDrawer]);
 
   const cycleSubtitles = function () {
     if (subtitleTracks.length === 0) return;
@@ -1193,7 +1204,9 @@ export default function VideoPlayer({
     togglePlayPause();
   };
 
-  const aspectMode = ASPECT_MODES[aspectIdx];
+  const aspectStyle = buildVideoAspectStyle(aspectState);
+  const aspectLabel = getAspectDisplayLabel(aspectState);
+  const aspectModified = !isDefaultAspectState(aspectState);
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
@@ -1202,7 +1215,7 @@ export default function VideoPlayer({
       onClick={handleStageClick}
       data-modal-scope="player"
     >
-      {/* Centered Stage Box so 4:3, 16:9, Cinema 21:9, Fit, and Zoom reshape reliably in Chromium 53 */}
+      {/* Centered Stage Box so independent Top/Bottom, Left/Right, and presets reshape reliably in Chromium 53 */}
       <div
         style={{
           width: '100%',
@@ -1218,7 +1231,7 @@ export default function VideoPlayer({
           ref={videoRef}
           className="player-video-el"
           preload="auto"
-          style={aspectMode.style}
+          style={aspectStyle}
           playsInline
         />
       </div>
@@ -1401,10 +1414,13 @@ export default function VideoPlayer({
               <button
                 type="button"
                 data-focusable="true"
-                className={'smarters-osd-pill' + (aspectIdx !== 0 ? ' active' : '')}
-                onClick={cycleAspectRatio}
+                className={'smarters-osd-pill' + (aspectModified || openDrawer === 'aspect' ? ' active' : '')}
+                onClick={function () {
+                  setOpenDrawer(openDrawer === 'aspect' ? null : 'aspect');
+                  showOsd(true);
+                }}
               >
-                Aspect: {aspectMode.label}
+                Aspect: {aspectLabel}
               </button>
 
               <button
@@ -1467,8 +1483,18 @@ export default function VideoPlayer({
             </div>
           </div>
 
+          {/* Aspect Ratio & Screen Fit Drawer */}
+          {openDrawer === 'aspect' && (
+            <AspectRatioDrawer
+              aspectState={aspectState}
+              onChangeAspect={handleChangeAspect}
+              onKeepAlive={function () { showOsd(true); }}
+              onClose={function () { setOpenDrawer(null); }}
+            />
+          )}
+
           {/* Track Selection Drawers */}
-          {openDrawer && (
+          {openDrawer && openDrawer !== 'aspect' && (
             <div
               className="panel player-drawer"
               style={{
